@@ -108,3 +108,13 @@ export async function errorCode(p: Promise<unknown>): Promise<string | null> {
     return (e as { code?: string }).code ?? "unknown";
   }
 }
+
+/** Runs `fn` as the service role (bypasses RLS), like the webhook and upload routes. */
+export async function asService<T>(db: Db, fn: () => Promise<T>): Promise<T> {
+  await db.exec("set role service_role");
+  try {
+    return await fn();
+  } finally {
+    await db.exec("reset role");
+  }
+}
