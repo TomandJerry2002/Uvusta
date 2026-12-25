@@ -3,6 +3,9 @@
 // auth.users with auth.uid() reading the JWT claims, the storage tables, and
 // Supabase's default grants on the public schema. No Docker needed.
 import { PGlite } from "@electric-sql/pglite";
+import { pg_trgm } from "@electric-sql/pglite/contrib/pg_trgm";
+import { cube } from "@electric-sql/pglite/contrib/cube";
+import { unaccent } from "@electric-sql/pglite/contrib/unaccent";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -26,6 +29,9 @@ create function auth.uid() returns uuid language sql stable as $$
 $$;
 grant usage on schema auth to anon, authenticated, service_role;
 grant execute on function auth.uid() to anon, authenticated, service_role;
+
+create schema extensions;
+grant usage on schema extensions to anon, authenticated, service_role;
 
 create schema storage;
 create table storage.buckets (
@@ -53,10 +59,13 @@ alter default privileges in schema public grant all on sequences to anon, authen
 alter default privileges in schema public grant all on functions to anon, authenticated, service_role;
 `;
 
+// Extensions Supabase offers that the migrations use (created in the extensions schema).
+const extensions = { pg_trgm, cube, unaccent };
+
 export const migrationsDir = join(process.cwd(), "supabase", "migrations");
 
 async function migrated() {
-  const db = new PGlite();
+  const db = new PGlite({ extensions });
   await db.exec(SUPABASE_STANDIN);
   for (const f of readdirSync(migrationsDir).filter((f) => f.endsWith(".sql")).sort()) {
     await db.exec(readFileSync(join(migrationsDir, f), "utf8"));
@@ -72,7 +81,7 @@ export async function freshDb() {
     await db.close();
     return dump;
   });
-  return PGlite.create({ loadDataDir: await snapshot });
+  return PGlite.create({ loadDataDir: await snapshot, extensions });
 }
 
 export type Db = Awaited<ReturnType<typeof freshDb>>;
