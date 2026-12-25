@@ -9,9 +9,14 @@ of it (checked by `npm run test:visual`). Plans: [docs/ARCHITECTURE.md](docs/ARC
 
 **Phase 1:** Google sign-in, profiles, onboarding answers, settings per account.
 
-**Phase 2 (this branch):** the core loop. Upload a video (Mux) or import a YouTube or
-Vimeo link, add markers and techniques, publish; the feed and edit page show real edits.
-Boards, likes and follows are still the prototype's sample data.
+**Phase 2:** the core loop. Upload a video (Mux) or import a YouTube or Vimeo link, add
+markers and techniques, publish; the feed and edit page show real edits.
+
+**Phase 3 (this branch):** feed, browse and search. The home feed is ranked by your
+onboarding topics, the people you follow and recency, and pages in as you scroll. The
+browse tabs, Filter panel, top-bar search (with suggestions) and colour search all run
+real queries. Boards, likes and the Follow button are still the prototype's sample data.
+How it works: [docs/SCHEMA.md §5](docs/SCHEMA.md#5-search-searchedits-built-in-phase-3).
 
 ## Quick start (no backend)
 
@@ -21,7 +26,8 @@ npm run dev        # http://localhost:3000
 ```
 
 Needs Node 20.9+. With no Supabase settings the app runs signed out: onboarding works
-locally but saves nothing, and sign-in is switched off.
+locally but saves nothing, sign-in is switched off, and the feed and search run over
+the prototype's sample edits.
 
 ## Set up Supabase and Google sign-in
 
@@ -38,7 +44,11 @@ locally but saves nothing, and sign-in is switched off.
    This creates `profiles`, `topics`, `topic_picks`, the `avatars` storage bucket,
    the row-level security policies and the sign-up trigger, plus the core loop:
    `videos`, `edits`, `markers`, `drafts`, the technique and category taxonomy and
-   the `publish_draft` function.
+   the `publish_draft` function, and search: full-text and trigram indexes, colours in
+   CIELAB, `follows`, and the `search_edits` ranking function. It enables the `pg_trgm`,
+   `cube` and `unaccent` extensions (all available on Supabase).
+   On an existing project, `npx supabase db push` applies only the new migrations and
+   indexes the edits already there.
 4. Copy the **service_role** key into `SUPABASE_SERVICE_ROLE_KEY`. It is server-only:
    the upload, import and webhook routes use it to create and update videos.
 
@@ -144,6 +154,7 @@ lib/supabase/           browser, server, proxy and service-role (admin) clients
 lib/profile/            handle rules, Zod schemas, Server Actions, avatar upload
 lib/video/              provider interface, Mux, uploads, link imports, webhooks, player
 lib/data/               edits, drafts and publishing, markers, demo data
+lib/search/             searchEdits(): Postgres and in-memory backends, colour maths, URL params
 lib/limits.ts           upload and marker limits (mirrored in the database)
 supabase/migrations/    SQL migrations
 tests/                  unit/, db/ (PGlite), app/ (jsdom), visual/ (Playwright)

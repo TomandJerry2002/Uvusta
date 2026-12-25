@@ -1,7 +1,7 @@
 # uvusta: Postgres schema (proposal)
 
 Target: Supabase Postgres 15+ and migrations through the Supabase CLI (`supabase/migrations/*.sql`).
-Status: **proposal for review**. Nothing here has been applied yet.
+Status: **partly built.** Applied so far: profiles and topics (phase 1), videos, edits, markers, taxonomy and drafts (phase 2), and feed, search, follows and colour (phase 3, §5 describes it as built). Where the migrations differ from this proposal, the migrations win.
 
 The schema has your 16 requested tables plus 9 small supporting tables. I flag each one I added (**＋**), with the reason.
 
@@ -279,19 +279,18 @@ create table edit_creative_sequences (     -- ＋
 create index edit_seq_seq on edit_creative_sequences (sequence_id, edit_id);
 ```
 
-### `edit_colors` ＋
-This table backs colour search. When an asset is ready, the webhook handler downloads one Mux thumbnail, quantises it to 5 dominant colours, and stores each colour in CIELAB, where Euclidean distance approximates perceived difference.
+### `edit_colours` ＋ (built in phase 3)
+This table backs colour search. When an asset is ready, the webhook extracts up to 5 dominant colours from one thumbnail, largest first (`edits.dominant_colours`). A trigger copies them here in CIELAB, where Euclidean distance approximates perceived difference. Rank order stands in for the pixel-share weight this proposal had. See §5.
 
 ```sql
-create table edit_colors (
+create table edit_colours (
   edit_id uuid not null references edits(id) on delete cascade,
-  rank    smallint not null check (rank between 0 and 4),
+  rank    smallint not null check (rank between 0 and 4),   -- 0 = most dominant
   hex     text not null check (hex ~ '^#[0-9A-F]{6}$'),
-  lab     cube not null,          -- cube(array[L,a,b])
-  weight  real not null,          -- share of pixels
+  lab     extensions.cube not null,                          -- hex_to_lab(hex)
   primary key (edit_id, rank)
 );
-create index edit_colors_knn on edit_colors using gist (lab);
+create index edit_colours_lab on edit_colours using gist (lab);
 ```
 
 ---
@@ -421,54 +420,102 @@ Saves are private, so they never generate notifications. Self-likes and self-fol
 
 ---
 
-## 5. Search: `searchEdits()`
+## 5. Search: `searchEdits()` (built in phase 3)
 
-`lib/search/searchEdits.ts` validates input with Zod and calls one SQL function, `search_edits(...)`. That function is the only thing that knows how search is done, so it could later be swapped for Typesense or Meilisearch.
+Migration: `supabase/migrations/20261227090000_feed_search.sql`. Code: `lib/search/`.
+Tests: `tests/db/search.test.ts` (SQL), `tests/unit/search.test.ts`, `tests/app/feed.test.tsx`.
 
-**The index.** The triggers above maintain `edits.search_tsv` through `refresh_edit_search(edit_id)`. Each source gets a weight:
+### The one door
+
+`searchEdits(input)` (`lib/search/index.ts`) is the only way the app finds edits: the home feed, browse facets, text search, colour search and the galaxy all go through it. The input is Zod-validated (`lib/search/types.ts`): `{ q?, facet?: {k: cat|fmt|tq|seq, v}, colours?: hex[≤4], cursor?, limit? ≤120 }`. It returns `{ edits, next, pinned }`.
+
+There are three backends with the same functions (`search`, `suggest`, `browse`):
+
+| Backend | File | Used when |
+|---|---|---|
+| Postgres | `lib/search/postgres.ts` → `search_edits()`, `search_suggestions()`, `browse_facets()`, `trending_editors()` | Supabase is configured |
+| In memory | `lib/search/memory.ts` | demo mode (no backend) and tests; runs synchronously in the browser, so demo screens never flash |
+| Typesense / Algolia | not built | add a file with the same three functions and pick it in `lib/search/index.ts` |
+
+The database decides what matches and in what order. `search_edits()` returns `(id, score)` pages, and TypeScript only hydrates the cards (`CARD_COLUMNS`, `toCard()` in `lib/data/edits.ts`).
+
+### `search_edits()`: modes, ranking and paging
+
+```sql
+search_edits(p_q, p_category, p_format, p_technique, p_sequence, p_creator,
+             p_colours text[], p_after_score float8, p_after_id uuid, p_now timestamptz, p_limit int)
+  returns table (id uuid, score float8)   -- published edits only, best first
+```
+
+The arguments that are set pick the mode:
+
+| Mode | When | Score (higher is better) |
+|---|---|---|
+| **Colour** | `p_colours` | minus the average ΔE (see below) |
+| **Text** | `p_q` | `0.7·ts_rank_cd + 0.3·word_similarity + 0.1·recency` |
+| **Feed** | neither | `feed_score()` |
+
+Facets filter every mode. They are matched by label, as the UI shows them (`'Music Videos'`, `'Reels'`, `'Speed Ramping'`), through `edit_matches_facets()`. A technique facet also covers its children (Transitions covers Whip pan, Match cut and the rest). Formats come from the shape via `format_facets()`. `@handle` typed alone becomes `p_creator`.
+
+**Paging** is keyset on `(score, id)`. The cursor (`lib/search/cursor.ts`) carries the last row's score and id, plus `p_now`, the clock the first page was ranked with. Later pages reuse that clock, so scores don't drift, and edits published after it are left out, so nothing shifts while scrolling. They appear on the next refresh. A tampered or stale cursor starts over from the top. TS asks for `limit + 1` rows to know whether there is a next page.
+
+### Feed ranking: `feed_score()`
+
+```
+score = recency + 0.5 · topic + 0.75 · follow
+  recency = exp(−ln2 · age_hours / 72)       1 when new, halves every 3 days
+  topic   = min(1, matching_picks / 2)       0, 0.5 or 1
+  follow  = 1 if the viewer follows the creator
+```
+
+- A full topic match is worth a 3-day head start.
+- A followed creator's edit from 6 days ago ties with a brand-new one.
+- Signed out, the feed is plain newest first.
+
+`topic_facets` maps each onboarding topic to techniques and/or categories (for example Film looks → Film grain, Light leaks, LUT). `my_topic_facets()` (security definer, caller's rows only) reads the viewer's picks. `follows` exists, and the Follow button gets wired in the likes/follows phase.
+
+Scores are computed per page over the published edits that pass the facets: O(published edits) per request. That's fine at this size. Past roughly 50k edits, precompute `recency` into a column refreshed by cron and restrict candidates to the last N days.
+
+The viewer's own edits that are still processing (or failed) come back as `pinned`, above the first page of the plain feed.
+
+### Text index
+
+`edits.search_tsv` is kept current by `refresh_edit_search(edit_id)`, using the `uv_en` configuration (English stemming plus `unaccent`).
 
 | Weight | Sources |
 |---|---|
-| A | title, and technique labels plus aliases (from `edit_techniques` and marker labels) |
-| B | creator handle and display name |
-| C | category, format and creative-sequence labels |
+| A | title; technique labels, facet names and aliases; marker names |
+| B | creator handle (as typed and split on `.` and `_`) and display name |
+| C | category, creative-sequence and format labels |
 | D | description |
 
-It uses a custom text-search configuration, `uv_en` (english stemming plus `unaccent`), so "speed ramping" matches "Speed ramp".
+`edits.search_text` holds the same title, technique and creator text, lowercased and unaccented, for trigram matching (GIN `gin_trgm_ops`).
 
-The refresh fires when any of these change: `edits` (title, description), `markers`, the four join tables, or `profiles` (handle, display name; rare, updates that creator's edits).
+The query is built from every word as a prefix (`'kinet':* & 'ty':*`), so results update while typing. An edit matches on full text **or** on trigram `word_similarity` (`<%`), which catches typos like "datamsoh". Triggers refresh an edit when its title, description, format, markers or any join table changes, and refresh all of a creator's edits when their handle or name changes.
 
-**Signature (sketch):**
-```sql
-search_edits(
-  q          text            default null,  -- websearch_to_tsquery('uv_en', q)
-  category   text            default null,  -- slugs
-  format     text            default null,
-  technique  text            default null,  -- matches the technique and all its descendants
-  sequence   text            default null,
-  creator    citext          default null,  -- '@noor.frames' from the trending-editors row
-  aspects    aspect_bucket[] default null,  -- galaxy Vertical / Wide, Filter quick buttons
-  colors_lab float8[]        default null,  -- flattened L,a,b triples (≤4) converted from hex in TS
-  after_ts   timestamptz     default null,  -- keyset cursor (browse)
-  after_id   uuid            default null,
-  page_offset int            default 0,     -- ranked modes (text, colour)
-  page_size  int             default 16
-) returns setof edit_card
-```
+Indexes: `edits_search` (GIN tsvector), `edits_search_trgm`, `edits_title_trgm`, `profiles_handle_trgm`, `profiles_name_trgm`.
 
-How results are ordered:
+### Colour
 
-- **Browse, no query.** Published edits, ordered by `(published_at desc, id desc)` with keyset paging.
-- **Text query.** Ordered by `ts_rank_cd` with a small recency boost. If there are zero full-text hits, it falls back to trigram `similarity(title, q) > .3`, which catches typos.
-- **Colour.** For each query colour, a KNN scan over `edit_colors.lab <-> cube(...)`. Results take the minimum distance per edit, weighted by the colour's share of pixels. The prototype shows the top 6, but real results should page.
+`edit_colours(edit_id, rank, hex, lab cube)` holds up to 5 dominant colours per edit, kept in step with `edits.dominant_colours` by a trigger. The webhook stores them largest first, so rank 0 is the most dominant. `hex_to_lab()` converts sRGB (D65) to CIELAB, where straight-line distance (ΔE76) follows perceived difference far better than RGB. `lib/search/colour.ts` is the same maths, and a test checks the two agree.
 
-`edit_card` is a composite type with:
+For each wanted colour:
 
-- the card fields: `public_id`, title, aspect, duration, `playback_id`, `demo_poster`, `published_at`;
-- the creator: handle, display name, avatar;
-- the viewer's state: `is_saved`, `is_liked`, from a left join on `auth.uid()`.
+1. **Candidates:** colours within ΔE 25 of it. This is a GiST box lookup (`lab <@ cube_enlarge(target, 25, 3)`, then an exact distance check).
+2. **Distance per edit:** the nearest of the edit's colours, plus 2 per rank, so dominant colours count most.
+3. **Score:** minus the average over the wanted colours.
 
-That's everything a tile renders.
+The prototype showed the top 6. Real results page like everything else.
+
+### Browse and suggestions
+
+- `browse_facets(per)` returns every facet value (taxonomy order; the Technique tab uses `techniques.browse_sort`, the prototype's order) with its count of published edits and the `per` newest edit ids. These feed the browse tabs and the Filter panel's thumbnails.
+- `trending_editors(n)` returns creators by edits published in the last 30 days.
+- `search_suggestions(q, n)` matches techniques (labels, facet names, aliases), categories, creators with published edits, and published titles, by prefix or trigram similarity (≥ 0.45). `facet` says whether picking a suggestion opens a browse facet (`tq`, `cat`) or runs a text search. The search popover shows suggestions after 2 characters, debounced by 160 ms, and drops stale answers.
+
+### URLs
+
+The home feed's query lives in the address bar (`lib/search/url.ts`): `/?q=speed+ramp`, `/?tq=Speed+Ramping`, `/?cat=…`, `/?fmt=…`, `/?seq=…` and `/?color=1A2B3C,FFEEDD`. The page renders the first page on the server, and back and forward re-run the search.
 
 ---
 
