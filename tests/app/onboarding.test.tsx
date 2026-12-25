@@ -161,7 +161,7 @@ describe("signed in", () => {
     expect(within(card()).getByRole("textbox", { name: "Your name" })).toBeTruthy(); // still on step 1
 
     // A rule problem is explained without asking the server.
-    api.checkHandle.mockClear();
+    vi.mocked(api.checkHandle).mockClear();
     fireEvent.change(handle, { target: { value: "kai..to" } });
     expect(within(card()).getByText("No two dots in a row")).toBeTruthy();
     expect(api.checkHandle).not.toHaveBeenCalled();
