@@ -3,6 +3,20 @@
 /* eslint-disable */
 import { DCLogic } from './dc';
 import { parseAppPath, pathForRoute } from '@/lib/routes';
+import { HANDLE_MESSAGES, handleProblem, normalizeHandle, suggestHandle } from '@/lib/profile/handle';
+import { roleLabel, roleValue, topicLabels, topicSlugs } from '@/lib/onboarding/options';
+
+// Sign-in prompt copy, by what the visitor was trying to do.
+const SIGNIN_COPY = {
+  like: ['Sign in to like edits', 'Your likes shape what uvusta shows you next.'],
+  save: ['Sign in to save edits', 'Saved edits wait in your boards, on any device.'],
+  follow: ['Sign in to follow editors', 'New edits from the people you follow show up first.'],
+  create: ['Sign in to post your edit', 'Your edits and their breakdowns go on your profile.'],
+  boards: ['Sign in to see your boards', 'Boards keep the edits you save, sorted your way.'],
+  any: ['Sign in to uvusta', 'Keep your picks, save edits and post your own.'],
+};
+const reasonForPath = (path) => (path.startsWith('/new') ? 'create' : path.startsWith('/saved') ? 'boards' : 'any');
+const initialsOf = (name) => (name || '').trim().split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
 const WHY = {
   _: ['A deliberate edit choice at this moment.', 'It guides attention exactly where the story needs it.', 'Use it where the viewer’s focus must move without effort.'],
@@ -136,6 +150,82 @@ export class UvLogic extends DCLogic {
     // Start on the screen the URL names.
     const r = props && props.route;
     if (r && r.view !== 'grid') { this.state.view = r.view; if (r.view === 'detail' && ED[r.cur]) this.state.cur = r.cur; }
+    // Signed in: start from the account (name, answers, settings).
+    const sess = props && props.session, me = sess ? { user: sess.user, profile: sess.profile } : null, pr = me && me.profile;
+    this.state.me = me;
+    if (pr) Object.assign(this.state, { name: pr.displayName || '', role: roleLabel(pr.role), studio: pr.studio || '', picks: topicLabels(pr.topics || []), handle: pr.handle || '', theme: pr.theme, ptOff: !pr.pageTransitions });
+    // The intro plays for new visitors only: not after onboarding, nor once skipped on this device.
+    if ((pr && pr.onboarded) || (props && props.introSeen)) { this.state.stage = 'app'; this.state.intro = false; }
+    const ini = (props && props.initial) || {};
+    // Back from Google mid-onboarding: carry on with the questions.
+    if (ini.onb && me) Object.assign(this.state, { stage: 'onb', intro: false, step: 1, phase: 'q' });
+    // Sent here from an account-only screen: open the sign-in prompt over the feed.
+    if (ini.signin && !me) Object.assign(this.state, { stage: 'app', intro: false, signIn: { reason: reasonForPath(ini.signin), next: ini.signin } });
+  }
+
+  // ---------------------------------------------------------------- accounts
+  signedIn() { return !!(this.state.me && this.state.me.user); }
+  needsAuth() { return !!this.props.authEnabled && !this.signedIn(); }
+  currentPath() { try { return window.location.pathname + window.location.search; } catch (e) { return '/'; } }
+  // Account-only actions: true when signed in, otherwise opens the sign-in prompt.
+  requireAuth(reason, next) {
+    if (this.signedIn()) return true;
+    this.closePops && this.closePops();
+    this.setState({ signIn: { reason, next: next || this.currentPath() }, signInBusy: null, signInErr: '', setOpen: false });
+    return false;
+  }
+  // Leaves for the provider; `errKey` is the state key that shows a failure ('toast' for a toast).
+  startSignIn(provider, next, errKey) {
+    const fail = (msg) => { this.setState({ signInBusy: null }); if (errKey === 'toast') this.toast(msg); else this.setState({ [errKey]: msg }); };
+    if (!this.props.authEnabled || !this.props.api) { fail('Sign-in isn’t set up on this server yet.'); return; }
+    this.setState({ signInBusy: provider, ...(errKey === 'toast' ? {} : { [errKey]: '' }) });
+    this.props.api.signIn(provider, next).then((res) => { if (res && res.error) fail('Couldn’t reach Google. Try again.'); }, () => fail('Couldn’t reach Google. Try again.'));
+  }
+  applyProfile(profile) { this.setState({ me: { ...(this.state.me || {}), profile } }); }
+  persistSettings(patch) {
+    if (!this.signedIn() || !this.props.api) return;
+    const oops = () => this.toast('Couldn’t save that to your account');
+    this.props.api.saveSettings(patch).then((r) => { if (!r || !r.ok) oops(); }, oops);
+  }
+  // The @handle field: normalise, check the rules here, then ask the server if it's free.
+  setHandle(raw, touched) {
+    const h = normalizeHandle(raw), prob = handleProblem(h);
+    clearTimeout(this.hT); this.hSeq = (this.hSeq || 0) + 1;
+    const base = { handle: h, handleTouched: touched || !!this.state.handleTouched };
+    if (prob) { this.setState({ ...base, handleStatus: h ? 'problem' : 'idle', handleMsg: h ? HANDLE_MESSAGES[prob] : '' }); return; }
+    if (!this.signedIn()) { this.setState({ ...base, handleStatus: 'idle', handleMsg: '' }); return; }
+    this.setState({ ...base, handleStatus: 'checking', handleMsg: 'Checking…' });
+    const seq = this.hSeq;
+    this.hT = setTimeout(() => this.checkHandleNow(h, seq), 350);
+  }
+  checkHandleNow(h, seq) {
+    return this.props.api.checkHandle(h).then((r) => {
+      if (seq === this.hSeq) this.setState(r.available ? { handleStatus: 'available', handleMsg: 'Available' } : { handleStatus: 'problem', handleMsg: HANDLE_MESSAGES[r.problem || 'taken'] });
+      return r;
+    }, () => { if (seq === this.hSeq) this.setState({ handleStatus: 'idle', handleMsg: '' }); return null; });
+  }
+  saveAnswers() {
+    const s = this.state;
+    if (s.saving) return;
+    this.setState({ saving: true, saveErr: '' });
+    const failed = () => this.setState({ saving: false, saveErr: 'Couldn’t save your answers. Try again.' });
+    this.props.api.saveOnboarding({ displayName: s.name.trim(), handle: normalizeHandle(s.handle || ''), role: roleValue(s.role) || 'other', studio: s.studio || '', topics: topicSlugs(s.picks) }).then((r) => {
+      if (r.ok) { this.applyProfile(r.profile); this.setState({ saving: false, phase: 'hello', name: r.profile.displayName, handle: r.profile.handle }); return; }
+      if (r.error === 'handle_taken') this.setState({ saving: false, step: 1, handleStatus: 'problem', handleMsg: HANDLE_MESSAGES.taken });
+      else if (r.error === 'not_signed_in') this.setState({ saving: false, me: null, phase: 'q' });
+      else failed();
+    }, failed);
+  }
+  pickAvatar(file) {
+    const me = this.state.me; if (!me || !me.user) return;
+    this.setState({ avatarBusy: true, avatarErr: '' });
+    const done = (r) => { if (r && r.ok) { this.applyProfile(r.profile); this.setState({ avatarBusy: false }); } else this.setState({ avatarBusy: false, avatarErr: (r && r.error) || 'Couldn’t upload that photo. Try again.' }); };
+    this.props.api.uploadAvatar(file, me.user.id).then(done, () => done(null));
+  }
+  revertAvatar() {
+    this.setState({ avatarBusy: true, avatarErr: '' });
+    const done = (r) => { if (r && r.ok) { this.applyProfile(r.profile); this.setState({ avatarBusy: false }); } else this.setState({ avatarBusy: false, avatarErr: (r && r.error) || 'Couldn’t change your photo. Try again.' }); };
+    this.props.api.revertToGoogleAvatar().then(done, () => done(null));
   }
   // Keep the address bar in step with the screen, and follow back/forward.
   syncUrl() {
@@ -198,7 +288,18 @@ export class UvLogic extends DCLogic {
   componentDidMount() {
     this.onPop = () => this.onPopState(); window.addEventListener('popstate', this.onPop);
     this.onSlRs = () => { cancelAnimationFrame(this.slR); this.slR = requestAnimationFrame(() => this.slideSync()); }; window.addEventListener('resize', this.onSlRs); setTimeout(() => this.slideSync(), 60);
-    try { const t = localStorage.getItem('uv-theme'), pt = localStorage.getItem('uv-pt'); this.setState({ theme: t === 'light' || t === 'system' ? t : 'dark', ptOff: pt === 'off' }); this.applyTheme(t || 'dark'); } catch (e) { this.applyTheme('dark'); }
+    const pr = this.state.me && this.state.me.profile;
+    if (pr) {
+      // Signed in: the account's settings, copied to this device for signed-out visits.
+      try { localStorage.setItem('uv-theme', pr.theme); localStorage.setItem('uv-pt', pr.pageTransitions ? 'on' : 'off'); } catch (e) {}
+      this.applyTheme(pr.theme);
+    } else {
+      try { const t = localStorage.getItem('uv-theme'), pt = localStorage.getItem('uv-pt'); this.setState({ theme: t === 'light' || t === 'system' ? t : 'dark', ptOff: pt === 'off' }); this.applyTheme(t || 'dark'); } catch (e) { this.applyTheme('dark'); }
+    }
+    const flags = this.props.initial || {};
+    if (flags.authError) this.toast(flags.authError === 'cancelled' ? 'Sign-in cancelled' : 'Sign-in didn’t finish. Try again.');
+    // Drop the one-off ?signin / ?onb / ?auth_error flags from the address bar.
+    if (flags.authError || flags.onb || flags.signin) { try { window.history.replaceState(null, '', window.location.pathname); } catch (e) {} }
     try { this.mqDark = window.matchMedia('(prefers-color-scheme: light)'); this.onMq = () => { if ((this.state.theme || 'dark') === 'system') this.applyTheme('system'); }; this.mqDark.addEventListener && this.mqDark.addEventListener('change', this.onMq); } catch (e) {}
     this.t1 = setTimeout(() => this.setState({ loading: false }), 1100);
     this.onDocDown = (ev) => { const t = ev.target; if (t && t.closest && t.closest('[data-uv-search]')) return; this.closePops(); };
@@ -213,7 +314,7 @@ export class UvLogic extends DCLogic {
   }
   openSearchPop() { clearTimeout(this.popT); if (this.state.sOpen && !this.state.sOut) return; this.setState({ sOpen: true, sOut: false, cOpen: false, cOut: false, browse: false }); }
   toggleColorPop() { clearTimeout(this.popT); if (this.state.cOpen && !this.state.cOut) { this.closePops(); return; } this.setState({ cOpen: true, cOut: false, sOpen: false, sOut: false, browse: false, cSel: this.state.cSel || '#000000' }); }
-  componentWillUnmount() { try { window.removeEventListener('popstate', this.onPop); window.removeEventListener('resize', this.onSlRs); cancelAnimationFrame(this.slR); } catch (e) {} try { this.mqDark && this.mqDark.removeEventListener('change', this.onMq); } catch (e) {} clearTimeout(this.ptA); clearTimeout(this.ptB); clearTimeout(this.ptC); clearTimeout(this.popOff); cancelAnimationFrame(this.crRaf); this.galUnmount && this.galUnmount(); clearTimeout(this.unT); clearTimeout(this.tsT); clearInterval(this.pI); clearTimeout(this.cpT); clearTimeout(this.popOn); clearInterval(this.eggI); clearTimeout(this.eggT); clearTimeout(this.fT); document.removeEventListener('pointerdown', this.onDocDown, true); clearTimeout(this.popT); clearTimeout(this.t1); clearTimeout(this.t2); clearTimeout(this.t3); clearTimeout(this.dT); if (this.io) this.io.disconnect(); }
+  componentWillUnmount() { clearTimeout(this.hT); try { window.removeEventListener('popstate', this.onPop); window.removeEventListener('resize', this.onSlRs); cancelAnimationFrame(this.slR); } catch (e) {} try { this.mqDark && this.mqDark.removeEventListener('change', this.onMq); } catch (e) {} clearTimeout(this.ptA); clearTimeout(this.ptB); clearTimeout(this.ptC); clearTimeout(this.popOff); cancelAnimationFrame(this.crRaf); this.galUnmount && this.galUnmount(); clearTimeout(this.unT); clearTimeout(this.tsT); clearInterval(this.pI); clearTimeout(this.cpT); clearTimeout(this.popOn); clearInterval(this.eggI); clearTimeout(this.eggT); clearTimeout(this.fT); document.removeEventListener('pointerdown', this.onDocDown, true); clearTimeout(this.popT); clearTimeout(this.t1); clearTimeout(this.t2); clearTimeout(this.t3); clearTimeout(this.dT); if (this.io) this.io.disconnect(); }
   maxP(base) { return base.length >= 12 ? MAXP : 1; }
   list() { const f = this.state.facet, q = this.state.q.trim().toLowerCase(), all = ED.map((e, i) => ({ e, i }));
     if (f && f.k === 'color') { const want = (f.list || [f.v]).map(hex2rgb), d = (e) => Math.min(...want.map(w => { const r = edRgb(e); return Math.hypot(r[0] - w[0], (r[1] - w[1]) * 1.2, r[2] - w[2]); })); return all.slice().sort((a, b) => d(a.e) - d(b.e)).slice(0, 6); }
@@ -241,12 +342,29 @@ export class UvLogic extends DCLogic {
   onbNext() {
     const s = this.state;
     if (s.step === 1 && !s.name.trim()) { this.setState({ nameErr: true, shake: (s.shake || 0) + 1 }); return; }
+    if (s.step === 1 && this.signedIn()) {
+      const h = normalizeHandle(s.handle || ''), prob = handleProblem(h);
+      if (prob) { this.setState({ handleStatus: 'problem', handleMsg: HANDLE_MESSAGES[prob] }); return; }
+      if (s.handleStatus === 'problem') return;
+      if (s.handleStatus === 'checking') {
+        clearTimeout(this.hT); this.hSeq = (this.hSeq || 0) + 1;
+        this.checkHandleNow(h, this.hSeq).then((r) => { if (r && r.available && this.state.step === 1) this.setState({ step: 2, nameErr: false }); });
+        return;
+      }
+    }
     if (s.step === 2 && !s.role) return;
-    if (s.step === 4) { if (s.picks.length < 3) return; this.setState({ phase: 'hello' }); return; }
+    if (s.step === 4) {
+      if (s.picks.length < 3) return;
+      // Signed in: save the answers to the account. Without a backend (local
+      // prototype mode) the questions still run, nothing is stored.
+      if (this.signedIn()) this.saveAnswers(); else this.setState({ phase: 'hello' });
+      return;
+    }
     this.setState({ step: s.step + 1, nameErr: false });
   }
   onbFinish() {
     if (this.state.popping) return;
+    if (this.props.api) this.props.api.markIntroSeen();
     try { if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { this.setState({ stage: 'app' }); return; } } catch (e) {}
     try { window.scrollTo({ top: 0 }); } catch (e) {}
     this.setState({ popping: 'suck' });
@@ -300,7 +418,7 @@ export class UvLogic extends DCLogic {
   }
   dockOn(k, s) { const f = s.view === 'detail' ? s.from : s.view; return k === 'new' ? f === 'new' : k === 'boards' ? f === 'saved' : k === 'galaxy' ? f === 'galaxy' : k === 'home' ? !(f === 'new' || f === 'saved' || f === 'galaxy') : false; }
   applyTheme(t) { let light = t === 'light'; if (t === 'system') { try { light = window.matchMedia('(prefers-color-scheme: light)').matches; } catch (e) {} } try { document.documentElement.classList.toggle('uv-light', light); } catch (e) {} }
-  setTheme(t) { this.setState({ theme: t }); this.applyTheme(t); try { localStorage.setItem('uv-theme', t); } catch (e) {} }
+  setTheme(t) { this.setState({ theme: t }); this.applyTheme(t); try { localStorage.setItem('uv-theme', t); } catch (e) {} this.persistSettings({ theme: t }); }
   exploreGo(ev) {
     if (ev && ev.preventDefault) ev.preventDefault();
     const el = document.getElementById('uv-browse'); if (!el) return;
@@ -427,7 +545,7 @@ export class UvLogic extends DCLogic {
   }
   galPickCenter() { const g = this.gx; if (!g) return; const W = g.el.clientWidth, H = g.el.clientHeight; let best = null, bd = 1e9; g.pool.forEach(o => { if (o.n.style.display === 'none') return; let d; if (g.mode === 'globe') d = -(+o.n.style.zIndex || 0); else { const m = /translate3d\(([-\d.]+)px,([-\d.]+)px/.exec(o.n.style.transform); if (!m) return; d = Math.hypot(+m[1] - W / 2, +m[2] - H / 2); } if (d < bd) { bd = d; best = o; } }); if (best) this.open(best.i); }
   galUnmount() { const g = this.gx; if (!g) return; cancelAnimationFrame(g.raf); this.gxMem = { u: g.u, v: g.v, z: g.zT }; const el = g.el; if (g.on) { el.removeEventListener('pointerdown', g.on.down); el.removeEventListener('pointermove', g.on.move); el.removeEventListener('pointerup', g.on.up); el.removeEventListener('pointercancel', g.on.up); el.removeEventListener('pointerleave', g.on.leave); el.removeEventListener('wheel', g.on.wheel); el.removeEventListener('keydown', g.on.key); } try { el.innerHTML = ''; } catch (e) {} this.gx = null; }
-  openSaved() { this.closePops && this.closePops(); this.stopPlay && this.stopPlay(); this.setState({ view: 'saved', sAdding: false }); try { window.scrollTo({ top: 0 }); } catch (e) {} }
+  openSaved() { if (!this.requireAuth('boards', '/saved')) return; this.closePops && this.closePops(); this.stopPlay && this.stopPlay(); this.setState({ view: 'saved', sAdding: false }); try { window.scrollTo({ top: 0 }); } catch (e) {} }
   savedVals(s) {
     const saved = s.saved || {}, bo = s.boardOf || {}, list = s.boardList || [];
     const ids = Object.keys(saved).map(Number).filter(i => ED[i]);
@@ -464,7 +582,7 @@ export class UvLogic extends DCLogic {
     };
   }
   blankForm() { return { cUrl: '', cFile: '', cSize: 0, cDur: 0, cRatio: '', cFmt: '9 / 16', cTitle: '', cDesc: '', cBoard: '', cTechs: [], cTq: '', cSw: [], cCredit: '', cMarks: [], cErr: '', cUrlDraft: '', cDraftId: null, cDirty: false, cTried: false, cDrag: false, cAdd: null, cAddText: '', cPlaying: true, cLastMark: null }; }
-  openCreate() { this.closePops && this.closePops(); this.setState({ view: 'new', ...(this.state.cTitle === undefined ? this.blankForm() : {}) }); try { window.scrollTo({ top: 0 }); } catch (e) {} }
+  openCreate() { if (!this.requireAuth('create', '/new')) return; this.closePops && this.closePops(); this.setState({ view: 'new', ...(this.state.cTitle === undefined ? this.blankForm() : {}) }); try { window.scrollTo({ top: 0 }); } catch (e) {} }
   cSet(o) { this.setState({ ...o, cDirty: true }); }
   crLoop() { cancelAnimationFrame(this.crRaf); const mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0'); const step = () => { this.crRaf = requestAnimationFrame(step); const v = this.crVid, b = this.crBarEl; if (!v || !b) return; const d = v.duration || this.state.cDur || 0, t = v.currentTime || 0, x = d ? t / d : 0; if (this.crFillEl) this.crFillEl.style.transform = 'scaleX(' + x.toFixed(4) + ')'; if (this.crHeadEl) this.crHeadEl.style.transform = 'translateX(' + (x * b.clientWidth).toFixed(1) + 'px)'; if (this.crTimeEl) { const tx = mmss(t) + ' / ' + mmss(d); if (this.crTimeEl.textContent !== tx) this.crTimeEl.textContent = tx; } b.setAttribute('aria-valuenow', String(Math.round(t))); b.setAttribute('aria-valuetext', mmss(t)); if (this.state.cPlaying && v.paused && !v.seeking && t >= d - .05) this.setState({ cPlaying: false }); }; step(); }
   takeFile(f) {
@@ -575,7 +693,7 @@ export class UvLogic extends DCLogic {
     this.setState({ playing: true, started: true, selStep: null, pos: (this.state.pos || 0) >= 100 ? 0 : (this.state.pos || 0) });
     this.pI = setInterval(() => { const p = (this.state.pos || 0) + 100 * .2 / secs; if (p >= 100) { this.stopPlay(); this.setState({ pos: 100, playing: false }); } else this.setState({ pos: p }); }, 200);
   }
-  toggleSave(i) { const saved = { ...this.state.saved }; if (saved[i]) delete saved[i]; else saved[i] = Date.now(); this.setState({ saved }); }
+  toggleSave(i) { if (!this.requireAuth('save')) return; const saved = { ...this.state.saved }; if (saved[i]) delete saved[i]; else saved[i] = Date.now(); this.setState({ saved }); }
   detailVals(s, e, dsecs, steps0) {
     const pos = s.pos || 0, ft = (t) => String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(Math.round(t) % 60).padStart(2, '0'), ft1 = (t) => Math.floor(t / 60) + ':' + String(Math.round(t) % 60).padStart(2, '0');
     let act = -1; steps0.forEach((st, k) => { if (pos >= parseFloat(st.at) - .01) act = k; });
@@ -607,11 +725,11 @@ export class UvLogic extends DCLogic {
           why: () => { const o = { ...(this.state.whyOpen || {}) }; if (o[k]) delete o[k]; else o[k] = true; this.setState({ whyOpen: o, selStep: k, pos: parseFloat(st.at) }); } }; }),
       tech: e.tech.map(label => ({ key: label, label })), name,
       avBg: 'linear-gradient(140deg,' + HUE[s.cur % 5] + ',#17171A)',
-      follow: () => { const f = { ...(this.state.follow || {}) }; if (f[e.by]) delete f[e.by]; else f[e.by] = true; this.setState({ follow: f }); },
+      follow: () => { if (!this.requireAuth('follow')) return; const f = { ...(this.state.follow || {}) }; if (f[e.by]) delete f[e.by]; else f[e.by] = true; this.setState({ follow: f }); },
       following: fol, followLabel: fol ? 'Following' : 'Follow', fCls: fol ? 'dt-following' : 'dt-follow',
       ar: e.r.replace(/ /g, ''), bdCount: String(steps0.length).padStart(2, '0') + ' techniques', nTech: steps0.length + ' techniques',
       liked: lk, likeLabel: lk ? 'Liked' : 'Like', likeFill: lk ? 'currentColor' : 'none',
-      like: () => { const l = { ...(this.state.liked || {}) }; if (l[s.cur]) delete l[s.cur]; else l[s.cur] = true; this.setState({ liked: l }); },
+      like: () => { if (!this.requireAuth('like')) return; const l = { ...(this.state.liked || {}) }; if (l[s.cur]) delete l[s.cur]; else l[s.cur] = true; this.setState({ liked: l }); },
       shareLabel: s.copied ? 'Link copied' : 'Copy link', shareD: s.copied ? 'M5 12.5l4.5 4.5L19 7.5' : 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
       share: () => { try { navigator.clipboard && navigator.clipboard.writeText(location.href); } catch (er) {} clearTimeout(this.cpT); this.setState({ copied: true }); this.cpT = setTimeout(() => this.setState({ copied: false }), 1600); },
       swList: e.sw.map(w => ({ key: w, label: w })), swNote: (e.sw.length > 1 ? 'Cut in ' + e.sw[0] + ', finished in ' + e.sw[e.sw.length - 1] + '.' : 'Cut and finished in one app.'),
@@ -631,14 +749,15 @@ export class UvLogic extends DCLogic {
       items.push({ key: p + '-' + i, ...this.poster(e), title: e.t, by: e.by, dur: e.dur, secs: (parseInt(e.dur.split(':')[0]) * 60 + parseInt(e.dur.split(':')[1])) + 's',
         aria: e.t + ', by ' + e.by + ', ' + e.dur, tech: e.tech.map(label => ({ label })), dl: (k % 8 * .05).toFixed(2) + 's',
         streaks: !!e.streak, streak: e.streak || 'transparent', ring: !!e.ring, ringC: e.ring || 'transparent', ui: !!e.ui, grid: !!e.grid,
-        saved: sv, saveLabel: sv ? 'Saved' : 'Save', saveBg: sv ? 'var(--u-bg)' : 'var(--u-tx)', saveC: sv ? 'var(--u-tx)' : 'var(--u-bg)', liked: !!(s.liked || {})[i], likeLabel: (s.liked || {})[i] ? 'Liked' : 'Like', likeFill: (s.liked || {})[i] ? '#FFFFFF' : 'none', like: (ev) => { ev.stopPropagation(); const l = { ...(this.state.liked || {}) }; if (l[i]) delete l[i]; else l[i] = true; this.setState({ liked: l }); },
+        saved: sv, saveLabel: sv ? 'Saved' : 'Save', saveBg: sv ? 'var(--u-bg)' : 'var(--u-tx)', saveC: sv ? 'var(--u-tx)' : 'var(--u-bg)', liked: !!(s.liked || {})[i], likeLabel: (s.liked || {})[i] ? 'Liked' : 'Like', likeFill: (s.liked || {})[i] ? '#FFFFFF' : 'none', like: (ev) => { ev.stopPropagation(); if (!this.requireAuth('like')) return; const l = { ...(this.state.liked || {}) }; if (l[i]) delete l[i]; else l[i] = true; this.setState({ liked: l }); },
         open: (ev) => { ev.preventDefault(); this.open(i); }, save: (ev) => { ev.stopPropagation(); this.toggleSave(i); } }); }); }
     const e = ED[s.cur], dsv = !!s.saved[s.cur], ats = ['18%', '47%', '74%'];
     const dsecs = parseInt(e.dur.split(':')[0]) * 60 + parseInt(e.dur.split(':')[1]);
     const steps = [...e.tech, 'Sound design'].slice(0, 3).map((label, k) => { const t = Math.round(dsecs * parseFloat(ats[k]) / 100); return { label, note: NOTES[label] || '', at: ats[k], time: Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0') }; });
     const savedN = Object.keys(s.saved).length;
     const ang = Math.min(.999, savedN / 150) * Math.PI * 2, ex = 8 + 6.5 * Math.sin(ang), ey = 8 - 6.5 * Math.cos(ang);
-    const ph = s.phase || 'q', tn = s.tourN || 0;
+    let ph = s.phase || 'q'; if (ph === 'q' && this.needsAuth()) ph = 'auth';
+    const tn = s.tourN || 0, me = s.me, pr = me && me.profile, api = this.props.api, providers = api ? api.providers : [];
     const TOUR = [['BREAKDOWNS', 'See how every edit was made', 'Each edit carries its breakdown: transitions, speed ramps, sound design and the software used.'], ['BOARDS', 'Save the exact moment', 'Save a whole edit, or just the frame that matters, to a board for you or your client.'], ['PORTFOLIO', 'Get found for your work', 'Publish your edits, switch on Available for work, and let clients find you.']];
     const st = s.step, nm = s.name.trim(), okNext = st === 1 ? !!nm : st === 2 ? !!s.role : st === 4 ? s.picks.length >= 3 : true;
     const onb = {
@@ -654,6 +773,9 @@ export class UvLogic extends DCLogic {
       introGo: this.inGoCb || (this.inGoCb = (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); if (this.state.introOut) return; this.setState({ introOut: true }); clearTimeout(this.inT); this.inT = setTimeout(() => this.setState({ intro: false, introOut: false }), 700); }),
       introOwn: this.inOwnCb || (this.inOwnCb = (ev) => { if (ev && ev.stopPropagation) ev.stopPropagation(); this.setState({ intro: false, introOut: false }); setTimeout(() => this.onbFinish(), 30); }), isApp: true, appCls: s.popping === 'boom' ? 'boom' : s.stage === 'onb' ? 'blur' : '', popping: s.popping === 'boom', sucking: !!s.popping, popCls: s.popping === 'suck' ? 'suck' : s.popping === 'boom' ? 'suck gone' : '', dimCls: s.popping === 'suck' ? 'deep' : s.popping === 'boom' ? 'pop' : '', sparks: Array.from({ length: 18 }, (_, k) => ({ key: 'sp' + k, a: (k * 20 + (k % 3) * 7) + 'deg', d: (28 + (k * 37) % 26) + 'vmax', z: (3 + (k * 5) % 5) + 'px', dl: ((k % 4) * 25) + 'ms', c: ['#FF7AC6', 'var(--u-ac)', '#7FE0FF', '#FFE27A', 'var(--u-tx)'][k % 5] })),
       stepN: st, st1: ph === 'q' && st === 1, st2: ph === 'q' && st === 2, st3: ph === 'q' && st === 3, st4: ph === 'q' && st === 4, isHello: ph === 'hello', isTour: ph === 'tour',
+      isAuth: ph === 'auth', providers, authBusy: s.signInBusy || null, authErr: s.authErr || '', authPick: (id) => this.startSignIn(id, '/?onb=1', 'authErr'),
+      handleField: { value: s.handle || '', status: s.handleStatus || 'idle', message: s.handleMsg || '', onChange: (val) => this.setHandle(val, true) },
+      st4Btn: s.saving ? 'Saving…' : 'Continue', saveErr: s.saveErr || '',
       showOwl: ph !== 'tour', showBack: ph === 'q' && st > 1, cardW: ph === 'q' && st === 4 ? '760px' : '540px', warmOp: ph === 'hello' ? 1 : 0,
       nameErr: !!s.nameErr, shakeCls: s.nameErr ? 'uv-shake' : '', 
       tourStart: () => this.setState({ phase: 'tour', tourN: 0 }), finish: () => this.onbFinish(),
@@ -662,7 +784,7 @@ export class UvLogic extends DCLogic {
       tourDots: [0, 1, 2].map(k => ({ key: 'td' + k, w: k === tn ? '22px' : '6px', bg: k === tn ? 'var(--u-tx)' : 'rgba(var(--u-ink),.25)' })),
       fan: [0, 2, 4, 7, 9, 10, 11, 12, 13, 15].map((ix, k) => { const e = ED[ix]; return { key: 'fa' + k, bg: e.bg, a: ((k - 2 - tn * 1.5) * 17) + 'deg', dl: (.1 + k * .05).toFixed(2) + 's', txt: e.txt ? e.txt.split('\n')[0].slice(0, 7) : '', tf: e.tf || 'inherit', ts: Math.max(11, Math.round((e.ts || 40) * .35)) + 'px', tw: e.tw || 400, ti: e.ti || 'normal', tc: e.tc || '#FFFFFF' }; }),
       bars: [1, 2, 3, 4].map(n => ({ key: 'b' + n, bg: n <= st ? 'var(--u-tx)' : 'var(--u-sf3)' })),
-      name: s.name, nameShow: nm || 'there', onName: (ev) => this.setState({ name: ev.target.value, nameErr: false }),
+      name: s.name, nameShow: nm || 'there', onName: (ev) => { const v = ev.target.value; this.setState({ name: v, nameErr: false }); if (!this.state.handleTouched && !(pr && pr.onboarded)) { const h = suggestHandle(v); if (h) this.setHandle(h, false); } },
       studio: s.studio, onStudio: (ev) => this.setState({ studio: ev.target.value }),
       autoFocus: this.afCb || (this.afCb = (el) => { if (el && el !== this.afEl) { this.afEl = el; setTimeout(() => { try { el.focus(); } catch (e) {} }, 60); } }),
       roles: ROLES.map(label => { const on = s.role === label; return { label, on, bg: on ? 'var(--u-tx)' : 'var(--u-sf2)', color: on ? 'var(--u-bg)' : 'var(--u-tx)', pick: () => this.setState({ role: on ? '' : label }) }; }),
@@ -675,7 +797,13 @@ export class UvLogic extends DCLogic {
       next: (ev) => { if (ev && ev.preventDefault) ev.preventDefault(); this.onbNext(); },
       nextOff: !okNext, nextBg: okNext ? 'var(--u-tx)' : 'var(--u-sf3)', nextC: okNext ? 'var(--u-bg)' : 'var(--u-mu)', nextCur: okNext ? 'pointer' : 'not-allowed',
       nextLabel: st === 3 && !s.studio.trim() ? 'Skip' : st === 4 ? 'Enter uvusta' : 'Continue',
-      ini: (nm ? nm.split(/\s+/).map(w => w[0]).join('').slice(0, 2) : 'AM').toUpperCase()
+      ini: initialsOf((pr && pr.displayName) || (this.signedIn() || !this.props.authEnabled ? nm : '')),
+      avatarUrl: (pr && pr.avatarUrl) || '',
+      signIn: s.signIn ? { title: (SIGNIN_COPY[s.signIn.reason] || SIGNIN_COPY.any)[0], text: (SIGNIN_COPY[s.signIn.reason] || SIGNIN_COPY.any)[1], providers, busy: s.signInBusy || null, error: s.signInErr || '',
+        onPick: (id) => this.startSignIn(id, s.signIn.next, 'signInErr'), onClose: () => this.setState({ signIn: null, signInBusy: null }) } : null,
+      account: { signedIn: this.signedIn(), authEnabled: !!this.props.authEnabled, name: (pr && pr.displayName) || '', handle: (pr && pr.handle) || '', initials: initialsOf(pr && pr.displayName), avatarUrl: (pr && pr.avatarUrl) || null,
+        canRevertAvatar: !!(pr && pr.hasUploadedAvatar && pr.googleAvatarUrl), avatarBusy: !!s.avatarBusy, avatarError: s.avatarErr || '', providers, signInBusy: s.signInBusy || null,
+        onSignIn: (id) => this.startSignIn(id, this.currentPath(), 'toast'), onSignOut: () => api && api.signOut(), onPickAvatar: (f) => this.pickAvatar(f), onRevertAvatar: () => this.revertAvatar() }
     };
     return {
       ...onb,
@@ -683,7 +811,7 @@ export class UvLogic extends DCLogic {
       setKey: (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); this.setState({ setOpen: false }); } },
       themes: [['dark', 'Dark'], ['light', 'Light'], ['system', 'System']].map(([k, label]) => ({ key: k, label, on: (s.theme || 'dark') === k ? 'true' : 'false', go: () => this.setTheme(k), ref: (s.theme || 'dark') === k ? (this.stFocusCb || (this.stFocusCb = (el) => { if (el && !this.stFocused) { this.stFocused = true; try { el.focus({ preventScroll: true }); } catch (e) {} } if (!el) this.stFocused = false; })) : null })),
       themeNote: (s.theme || 'dark') === 'system' ? 'Follows your device. Changes on its own when your device switches.' : (s.theme || 'dark') === 'light' ? 'Light paper tones. Video colours stay as they are.' : 'The original uvusta look.',
-      ptOnTxt: s.ptOff ? 'false' : 'true', togglePt: () => { const off = !this.state.ptOff; this.setState({ ptOff: off }); try { localStorage.setItem('uv-pt', off ? 'off' : 'on'); } catch (e) {} }, ptCls: s.pt || '', isGrid: s.view === 'grid', isDetail: s.view === 'detail', isNew: s.view === 'new', isSaved: s.view === 'saved', isGal: s.view === 'galaxy', g: s.view === 'galaxy' ? this.galVals(s) : {}, v: s.view === 'saved' ? this.savedVals(s) : {}, c: s.view === 'new' ? this.createVals(s) : {}, hasToast: !!s.toast, toast: s.toast || '', toastKey: 't' + (s.toastN || 0),
+      ptOnTxt: s.ptOff ? 'false' : 'true', togglePt: () => { const off = !this.state.ptOff; this.setState({ ptOff: off }); try { localStorage.setItem('uv-pt', off ? 'off' : 'on'); } catch (e) {} this.persistSettings({ pageTransitions: !off }); }, ptCls: s.pt || '', isGrid: s.view === 'grid', isDetail: s.view === 'detail', isNew: s.view === 'new', isSaved: s.view === 'saved', isGal: s.view === 'galaxy', g: s.view === 'galaxy' ? this.galVals(s) : {}, v: s.view === 'saved' ? this.savedVals(s) : {}, c: s.view === 'new' ? this.createVals(s) : {}, hasToast: !!s.toast, toast: s.toast || '', toastKey: 't' + (s.toastN || 0),
       headA: s.facet ? s.facet.g + ': ' : s.q ? 'Showing results for ' : nm ? 'Fresh for ' : 'Fresh this week', headB: s.facet ? s.facet.v : s.q ? s.q.toLowerCase() : nm,
       suggest: SUGGEST.map(label => ({ label, go: () => this.search(label) })),
       loading: s.loading, ready: !s.loading, empty: !s.loading && !base.length,
@@ -747,7 +875,7 @@ export class UvLogic extends DCLogic {
         saved: dsv, saveLabel: dsv ? 'Saved to board' : 'Save to a board', saveBg: dsv ? 'var(--u-sf3)' : 'var(--u-tx)', saveC: dsv ? 'var(--u-tx)' : 'var(--u-bg)', saveFill: dsv ? 'currentColor' : 'none', save: () => this.toggleSave(s.cur) },
       dock: DOCK.map(([k, label, d]) => k === '|' ? { key: 'sep', sep: true, btn: false, label: '', d: '', bg: 'transparent', color: 'transparent', cur: 'false', go: () => {} } :
         { key: k, sep: false, btn: true, label, d, cur: this.dockOn(k, s) ? 'page' : 'false', bg: this.dockOn(k, s) ? 'rgba(var(--u-ink),.08)' : 'transparent', color: this.dockOn(k, s) ? 'var(--u-tx)' : 'var(--u-mu)', go: () => { if (k === 'home') this.search(''); if (k === 'new') this.openCreate(); if (k === 'boards') this.openSaved(); if (k === 'galaxy') this.openGal(); } }),
-      replayIntro: this.rpCb || (this.rpCb = () => { window.scrollTo(0, 0); this.setState({ setOpen: false, stage: 'onb', intro: true, introOut: false, introFast: false, step: 1, popping: false, view: 'grid' }); }),
+      replayIntro: this.rpCb || (this.rpCb = () => { window.scrollTo(0, 0); const pr = this.state.me && this.state.me.profile; this.setState({ setOpen: false, stage: 'onb', intro: true, introOut: false, introFast: false, step: 1, phase: 'q', tourN: 0, popping: false, view: 'grid', nameErr: false, saveErr: '', authErr: '', handleTouched: false, ...(pr ? { handle: pr.handle, handleStatus: 'idle', handleMsg: '' } : {}) }); }),
       goCreate: this.goCrCb || (this.goCrCb = () => this.openCreate()),
       exploreGo: this.exGoCb || (this.exGoCb = (ev) => this.exploreGo(ev)),
       dockCls: s.dock ? 'on' : '', hintCls: s.dock ? 'off' : '',

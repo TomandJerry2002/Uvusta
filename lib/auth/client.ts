@@ -28,6 +28,8 @@ export async function signOut(): Promise<void> {
   try {
     await fetch("/auth/signout", { method: "POST" });
   } finally {
+    // A full reload on purpose: it drops every bit of signed-in client state.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.assign("/");
   }
 }

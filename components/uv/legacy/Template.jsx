@@ -5,6 +5,10 @@
 /* eslint-disable */
 import { Fragment } from 'react';
 import { css, I, S, L, VAL, CHK } from './dc';
+import { SignInButtons } from '../auth/SignInButtons';
+import { SignInDialog } from '../auth/SignInDialog';
+import { HandleField } from '../auth/HandleField';
+import { AccountSection } from '../auth/AccountSection';
 
 export function Template({ v }) {
   return (
@@ -212,7 +216,13 @@ export function Template({ v }) {
                 {"\n      "}
                 <button onClick={v.openSettings} aria-label="Your profile and settings" title="Settings" className="uv-ghost" style={css("display:flex;align-items:center;gap:6px;height:44px;padding:0 8px 0 2px;border:0;border-radius:999px;background:transparent;color:var(--u-mu);cursor:pointer")}>
                   <span style={css("width:40px;height:40px;border-radius:50%;background:linear-gradient(140deg,#3A3F7A,#16182C);color:#F2F2F3;font-size:14px;font-weight:600;display:grid;place-items:center")}>
-                    {I(v.ini)}
+                    {v.avatarUrl ? (
+                      <img src={v.avatarUrl} alt="" referrerPolicy="no-referrer" style={css("width:100%;height:100%;border-radius:50%;object-fit:cover;display:block")} />
+                    ) : v.ini ? (
+                      I(v.ini)
+                    ) : (
+                      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M12 12.2a3.6 3.6 0 1 0 0-7.2 3.6 3.6 0 0 0 0 7.2zM5.5 19.5c.9-3.1 3.5-5 6.5-5s5.6 1.9 6.5 5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" /></svg>
+                    )}
                   </span>
                   <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
                     <path d="M3 4.5 6 7.5 9 4.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
@@ -1627,6 +1637,7 @@ export function Template({ v }) {
                   </button>
                 </div>
                 {"\n      "}
+                <AccountSection {...v.account} />
                 <section aria-labelledby="st-ap" className="st-sec">
                   {"\n        "}
                   <h3 id="st-ap" className="st-h3">
@@ -1709,6 +1720,7 @@ export function Template({ v }) {
               </>
             ) : null}
             {"\n  "}
+            {v.signIn ? <SignInDialog {...v.signIn} /> : null}
             {v.hasToast ? (
               <>
               <div role="status" className="cr-toast" key={v.toastKey}>
@@ -2105,6 +2117,25 @@ export function Template({ v }) {
                 </>
               ) : null}
               {"\n\n      "}
+              {v.isAuth ? (
+                <div className="uv-oin" style={css("width:100%;display:flex;flex-direction:column;align-items:center;gap:16px")}>
+                  <h2 style={css("margin:0;font-size:29px;font-weight:600;letter-spacing:-.025em;line-height:1.15;color:var(--u-tx);text-align:center;text-wrap:balance")}>
+                    {"Welcome to uvusta"}
+                  </h2>
+                  <p style={css("margin:0 0 14px;font-size:16px;line-height:1.5;color:var(--u-tx2);text-align:center;text-wrap:balance")}>
+                    {"Sign in to keep your name, role and picks, and to save the edits you love."}
+                  </p>
+                  <SignInButtons providers={v.providers} onPick={v.authPick} busy={v.authBusy} />
+                  {v.authErr ? (
+                    <span role="alert" style={css("font-size:13px;color:#FF6B5E;text-align:center")}>
+                      {v.authErr}
+                    </span>
+                  ) : null}
+                  <button onClick={v.finish} style={css("border:0;background:transparent;color:var(--u-tx2);font-size:16px;cursor:pointer;padding:8px")}>
+                    {"I’ll explore on my own"}
+                  </button>
+                </div>
+              ) : null}
               {v.st1 ? (
                 <>
                 {"\n        "}
@@ -2115,6 +2146,7 @@ export function Template({ v }) {
                   </h2>
                   {"\n          "}
                   <input ref={v.autoFocus} value={VAL(v.name)} onChange={v.onName} aria-label="Your name" placeholder="Your name" autoComplete="nickname" maxLength="40" className={v.shakeCls} style={css("width:100%;margin:40px 0 46px;border:0;background:transparent;color:var(--u-tx);caret-color:var(--u-ac);text-align:center;font-size:36px;font-weight:500;letter-spacing:-.02em;outline:none")} />
+                  <HandleField {...v.handleField} />
                   {"\n          "}
                   <span style={css("font-size:15px;color:var(--u-mu)")}>
                     {"Only used to personalise uvusta"}
@@ -2231,8 +2263,13 @@ export function Template({ v }) {
                   </span>
                   {"\n          "}
                   <button onClick={v.next} disabled={v.nextOff} style={css(`width:100%;height:52px;border:0;border-radius:999px;background:var(--u-tx);color:var(--u-bg);font-size:16px;font-weight:600;cursor:pointer;background:${S(v.nextBg)};color:${S(v.nextC)};cursor:${S(v.nextCur)}`)}>
-                    {"Continue"}
+                    {I(v.st4Btn)}
                   </button>
+                  {v.saveErr ? (
+                    <span role="alert" style={css("margin-top:-4px;font-size:13px;color:#FF6B5E;text-align:center")}>
+                      {v.saveErr}
+                    </span>
+                  ) : null}
                   {"\n        "}
                 </div>
                 {"\n      "}

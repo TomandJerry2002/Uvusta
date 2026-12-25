@@ -25,7 +25,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 // Each state starts from a fresh page and returns when the screen has settled.
 // `app` is true for the Next.js app, where a cookie can skip the intro.
 const STATES = {
-  intro: async (p) => { await wait(600); },
+  intro: async () => { await wait(600); },
   'onboarding-name': async (p) => { await p.getByRole('button', { name: 'Get started' }).click(); await wait(1200); },
   feed: async (p) => { await enterApp(p); },
   'search-popover': async (p) => { await enterApp(p); await p.getByRole('textbox', { name: 'Search edits, techniques or editors' }).click(); await wait(700); },

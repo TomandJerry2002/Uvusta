@@ -93,7 +93,6 @@ function propName(name) {
 }
 
 // ---------------------------------------------------------------- walk
-const VOID = new Set(['area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr']);
 const ind = (n) => '  '.repeat(n);
 
 function walkChildren(node, scope, depth, inOption = false) {

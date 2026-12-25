@@ -18,6 +18,8 @@ export type UvAppProps = {
   api?: UvApi;
 };
 
+export type UvLogicProps = Omit<UvAppProps, "api"> & { api: UvApi };
+
 export function UvApp({ api = browserApi, ...props }: UvAppProps) {
   return <DCHost Logic={UvLogic} Template={Template} logicProps={{ ...props, api }} />;
 }
