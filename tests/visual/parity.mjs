@@ -17,8 +17,16 @@ const APP = process.env.APP_URL || 'http://localhost:3000';
 const OUT = join(process.cwd(), 'tests/visual/__output__');
 const MAX_DIFF = 0.002; // 0.2% of pixels (font anti-aliasing noise)
 
-// Screens that differ by design in phase 1. Key: state name. Value: why.
-const EXPECTED_DIFF = JSON.parse(process.env.EXPECTED_DIFF || '{}');
+// Screens that differ from the prototype by design. Key: state name. Value: why.
+const EXPECTED_DIFF = {
+  'onboarding-name': 'phase 1: signed out, Get started opens the Google sign-in step (signed in: the @handle field)',
+  settings: 'phase 1: the Account section at the top of Settings',
+  create: 'phase 1: Create needs an account; signed out it opens the sign-in prompt',
+  saved: 'phase 1: boards need an account; signed out they open the sign-in prompt',
+};
+// The header avatar shows the account (or a person glyph when signed out) instead of
+// the prototype's placeholder initials, so it is masked on both sides.
+const MASK = 'button[aria-label="Your profile and settings"] > span';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -67,7 +75,10 @@ async function shoot(browser, base, state, viewport) {
   await loadFonts(page);
   await STATES[state](page);
   await page.evaluate(() => document.fonts.ready);
-  const buf = await page.screenshot({ animations: 'disabled', caret: 'hide' });
+  // Park the pointer so no hover state (e.g. the 1.06 button lift) leaks into the shot.
+  await page.mouse.move(1, 1);
+  await wait(300);
+  const buf = await page.screenshot({ animations: 'disabled', caret: 'hide', mask: [page.locator(MASK)], maskColor: '#FF00FF' });
   await ctx.close();
   return PNG.sync.read(buf);
 }
