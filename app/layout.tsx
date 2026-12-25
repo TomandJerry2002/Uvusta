@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import "./globals.css";
 import { themeBootScript } from "@/lib/theme/script";
+import { getSession } from "@/lib/auth/session";
 
 export const metadata: Metadata = {
   title: "uvusta",
@@ -13,11 +14,14 @@ export const metadata: Metadata = {
 const FONTS =
   "https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=DM+Mono:wght@400;500&family=Fraunces:ital,opsz,wght,SOFT,WONK@0,9..144,100..900,0..100,0..1;1,9..144,100..900,0..100,0..1&display=swap";
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  // Signed in: the account's theme wins (and is copied to this device). Signed out:
+  // the device's saved theme.
+  const session = await getSession();
   return (
     <html lang="en" suppressHydrationWarning>
       <head>
-        <script dangerouslySetInnerHTML={{ __html: themeBootScript() }} />
+        <script dangerouslySetInnerHTML={{ __html: themeBootScript(session?.profile?.theme) }} />
         {/* eslint-disable-next-line @next/next/no-page-custom-font */}
         <link rel="stylesheet" href={FONTS} />
       </head>
