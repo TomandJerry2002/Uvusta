@@ -7,8 +7,11 @@ This is the Next.js app. The original Claude Design prototype lives in
 of it (checked by `npm run test:visual`). Plans: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 [docs/SCHEMA.md](docs/SCHEMA.md).
 
-**Phase 1 (this branch):** Google sign-in, profiles, onboarding answers, settings per
-account. Edits, boards, likes and follows are still the prototype's sample data.
+**Phase 1:** Google sign-in, profiles, onboarding answers, settings per account.
+
+**Phase 2 (this branch):** the core loop. Upload a video (Mux) or import a YouTube or
+Vimeo link, add markers and techniques, publish; the feed and edit page show real edits.
+Boards, likes and follows are still the prototype's sample data.
 
 ## Quick start (no backend)
 
@@ -33,7 +36,11 @@ locally but saves nothing, and sign-in is switched off.
    npx supabase db push
    ```
    This creates `profiles`, `topics`, `topic_picks`, the `avatars` storage bucket,
-   the row-level security policies and the sign-up trigger.
+   the row-level security policies and the sign-up trigger, plus the core loop:
+   `videos`, `edits`, `markers`, `drafts`, the technique and category taxonomy and
+   the `publish_draft` function.
+4. Copy the **service_role** key into `SUPABASE_SERVICE_ROLE_KEY`. It is server-only:
+   the upload, import and webhook routes use it to create and update videos.
 
 ### 2. Google OAuth client
 1. In [Google Cloud Console](https://console.cloud.google.com/), set up the
@@ -62,9 +69,32 @@ off on the same page.
 |  | `https://<production-domain>/auth/callback` |
 |  | `https://*-<your-vercel-team>.vercel.app/auth/callback` (preview deploys) |
 
-### 5. Production env vars (Vercel)
+### 5. Mux (video uploads)
+Without Mux settings, uploads return "unavailable"; YouTube and Vimeo link imports
+(which only need the service-role key) and everything else still work.
+1. Create an environment at [mux.com](https://mux.com), then **Settings → Access
+   Tokens → Generate new token** with Mux Video read + write. Put the pair in
+   `MUX_TOKEN_ID` and `MUX_TOKEN_SECRET`.
+2. **Settings → Webhooks → Create new webhook** pointing at
+   `https://<your-domain>/api/webhooks/mux`, and copy its signing secret into
+   `MUX_WEBHOOK_SECRET`. The route rejects unsigned requests with 400.
+3. For local development, expose port 3000 with a tunnel (for example
+   `npx localtunnel --port 3000` or `ngrok http 3000`) and add a second webhook for
+   that URL in a separate Mux development environment.
+
+The webhook handles `video.upload.asset_created`, `video.asset.ready`,
+`video.asset.errored`, `video.upload.errored` and `video.upload.cancelled`. Assets
+are public-playback, and our `videos.id` is sent as the passthrough so events find
+their row. Videos over 10 minutes are deleted from Mux and marked failed.
+
+Limits (`lib/limits.ts`, also enforced in the database): 500 MB per file, MP4 / MOV /
+WebM, 10 minutes per edit, 20 new videos per person per day, 50 markers per edit.
+
+### 6. Production env vars (Vercel)
 Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` and
-`NEXT_PUBLIC_SITE_URL` for the Production and Preview environments.
+`NEXT_PUBLIC_SITE_URL` for the Production and Preview environments, plus the
+server-only `SUPABASE_SERVICE_ROLE_KEY`, `MUX_TOKEN_ID`, `MUX_TOKEN_SECRET` and
+`MUX_WEBHOOK_SECRET`.
 
 ### Running Supabase locally instead (optional, needs Docker)
 ```bash
@@ -106,11 +136,15 @@ Local auth settings are in `supabase/config.jsonc`: Google on, email off, redire
 
 ## Layout
 ```
-app/                    routes: [[...slug]] (all screens), auth/callback, auth/signout
+app/                    routes: [[...slug]] (all screens), auth/callback, auth/signout,
+                        api/uploads, api/import, api/webhooks/mux
 components/uv/          the app: legacy/ (ported prototype template + logic), auth/ (new UI)
 lib/auth/               providers, redirects, callback, session, guard
-lib/supabase/           browser, server and proxy clients
+lib/supabase/           browser, server, proxy and service-role (admin) clients
 lib/profile/            handle rules, Zod schemas, Server Actions, avatar upload
+lib/video/              provider interface, Mux, uploads, link imports, webhooks, player
+lib/data/               edits, drafts and publishing, markers, demo data
+lib/limits.ts           upload and marker limits (mirrored in the database)
 supabase/migrations/    SQL migrations
 tests/                  unit/, db/ (PGlite), app/ (jsdom), visual/ (Playwright)
 prototype/              the original Claude Design export
