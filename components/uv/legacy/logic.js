@@ -2,9 +2,31 @@
 // Plain JS for now: each screen moves to typed hooks when it gets real data.
 /* eslint-disable */
 import { DCLogic } from './dc';
+import { WHY, S, N, M, ED as DEMO } from '@/lib/data/demo-source';
 import { parseAppPath, pathForRoute } from '@/lib/routes';
 import { HANDLE_MESSAGES, handleProblem, normalizeHandle, suggestHandle } from '@/lib/profile/handle';
 import { roleLabel, roleValue, topicLabels, topicSlugs } from '@/lib/onboarding/options';
+import { LIMITS, LIMIT_MESSAGES, ACCEPTED_VIDEO_TYPES } from '@/lib/limits';
+import { markerProblem } from '@/lib/data/markers';
+import { hlsUrl, youtubeEmbedUrl, vimeoEmbedUrl } from '@/lib/video/playback';
+import { videoController, embedController } from '@/lib/video/player';
+import { uploadMessage } from '@/lib/video/upload-client';
+
+// Tile chip from the real publish time.
+const DAY_MS = 86400000;
+const timeTag = (e, now) => {
+  if (e.status === 'processing') return 'Processing';
+  if (e.status === 'failed') return 'Failed';
+  if (!e.publishedAt) return 'New';
+  const d = (now - Date.parse(e.publishedAt)) / DAY_MS;
+  if (d < 2) return 'New';
+  if (d < 7) return Math.floor(d) + 'd ago';
+  if (d < 56) return Math.floor(d / 7) + 'w ago';
+  return new Date(e.publishedAt).toLocaleDateString('en', { month: 'short', day: 'numeric' });
+};
+const FMT_OF_RATIO = { '9 / 16': 'portrait', '16 / 9': 'landscape', '1 / 1': 'square' };
+const RATIO_OF_FMT = { portrait: '9 / 16', landscape: '16 / 9', square: '1 / 1' };
+const fmtSecs = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
 
 // Sign-in prompt copy, by what the visitor was trying to do.
 const SIGNIN_COPY = {
@@ -18,127 +40,24 @@ const SIGNIN_COPY = {
 const reasonForPath = (path) => (path.startsWith('/new') ? 'create' : path.startsWith('/saved') ? 'boards' : 'any');
 const initialsOf = (name) => (name || '').trim().split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
-const WHY = {
-  _: ['A deliberate edit choice at this moment.', 'It guides attention exactly where the story needs it.', 'Use it where the viewer’s focus must move without effort.'],
-  'Speed ramp': ['', 'The slowdown builds anticipation, so the return to speed lands like a release.', 'Ramp into your strongest beat. Slow for 4–6 frames before the hit, never longer.'],
-  'Light streaks': ['', 'Streaks imply speed and energy without changing the footage itself.', 'Add them on movement peaks only. Fewer streaks read as faster.'],
-  'Match cut': ['', 'The brain tracks the shape, not the shot, so the cut feels invisible and clever.', 'Frame your next shot to echo the last one’s shape or position.'],
-  'Sound bridge': ['', 'Hearing the next scene first pulls you forward before the picture asks you to.', 'Start the next clip’s audio 12–24 frames early on scene changes.'],
-  'Kinetic type': ['', 'Text that moves with speech is read in rhythm, so it is remembered.', 'Key each word to its syllable and keep one easing curve throughout.'],
-  'Masking': ['', 'Text behind a subject places it inside the world rather than on top of it.', 'Track a soft mask on the foreground and slip titles behind it.'],
-  'Spin transition': ['', 'Matching rotation and blur trick the eye into reading one continuous move.', 'Use it between two energetic shots; keep blur equal on both sides.'],
-  'Whip pan': ['', 'The blur hides the cut, so two places feel joined by one camera move.', 'Shoot a fast pan out and in, and cut on the blurriest frames.'],
-  'Color grade': ['', 'Contrasting hues separate subject from background and set the mood.', 'Push shadows one way, protect skin tones, then stop.'],
-  'LUT': ['', 'A partial LUT adds film character without fighting the main grade.', 'Apply it under your grade at 40–70% opacity.'],
-  'Screen recording': ['', 'Extra resolution means every zoom stays crisp and readable.', 'Record at 2× your export size whenever you plan to zoom.'],
-  'Zoom & pan': ['', 'Motion on each click tells the viewer exactly where to look.', 'Ease both ends of every move and time it to the action.'],
-  'Fluid sim': ['', 'Organic motion makes clean type feel tactile and alive.', 'Film real ink or paint and use it as a matte for titles.'],
-  'Title design': ['', 'Restraint in type lets motion and spacing carry the emotion.', 'One family, few weights; animate tracking instead of position.'],
-  'Rhythm cut': ['', 'Cuts on the beat make the edit feel inevitable and physical.', 'Mark the kicks first, then cut on them; save double cuts for fills.'],
-  'J-cut': ['', 'Leading with sound prepares the viewer for what they are about to see.', 'Pull the next clip’s audio half a second ahead of the picture.'],
-  'Split screen': ['', 'Seeing moments side by side invites comparison and rhythm.', 'Sync the takes, then reveal panels one at a time on beats.'],
-  'L-cut': ['', 'Holding the voice over a reaction keeps the conversation flowing.', 'Let dialogue run under the listener’s face for a beat or two.'],
-  'Datamosh': ['', 'The smear breaks the frame on purpose, signalling chaos or transition.', 'Use it once, on a hard moment. It loses power when repeated.'],
-  'Frame blending': ['', 'Generated in-betweens keep slow footage smooth instead of stuttery.', 'Turn on optical flow only where speed changes, and check edges.'],
-  'Light leaks': ['', 'Leaks warm up a cut and add an analogue, nostalgic texture.', 'Fade them on cuts in Add or Screen mode, never on every shot.'],
-  'Film grain': ['', 'A shared texture makes footage from different cameras feel unified.', 'Add one grain layer over everything at low opacity.'],
-  '3D camera': ['', 'Orbiting reveals form and makes a product feel tangible.', 'Pair each turn with a focus pull to guide the eye.'],
-  'Audio sync': ['', 'Visuals that hit the sound feel intentional and satisfying.', 'Place a visual event on every audio transient you want felt.'],
-  'Overlay': ['', 'A soft plate in front of the subject adds depth and atmosphere.', 'Composite it slightly defocused so it reads as foreground.'],
-  'Slow motion': ['', 'Stretched time lets the viewer notice detail and emotion.', 'Shoot at 4–5× your timeline frame rate for clean slow motion.'],
-  'Room tone': ['', 'Constant ambience hides cuts that would otherwise pop in silence.', 'Lay room tone under every dialogue cut, even quiet ones.'],
-  'Loop': ['', 'A seamless loop makes a short clip feel endless and rewatchable.', 'Match last and first frames in position, light and motion.'],
-  'Hard cut': ['', 'No transition means nothing stands between the viewer and the rhythm.', 'Trust the beat. Cut hard and let the music do the joining.'],
-  'Sound design': ['', 'Sound tells the body a transition happened before the eye confirms it.', 'Time a whoosh or riser to each transition and duck it under music.'],
-};
-const NOTES = {
-  'Speed ramp': 'Footage drops to 25% just before the beat, then curves back to full speed on the hit.',
-  'Light streaks': 'Long-exposure streaks layered in Screen mode, offset two frames for drag.',
-  'Match cut': 'Two shots share one shape and position, so the eye carries straight across the cut.',
-  'Sound bridge': 'The next scene’s audio starts under the last shot, a second before the picture changes.',
-  'Kinetic type': 'Each word is keyed to a syllable and eased in with a fast-out, slow-in curve.',
-  'Masking': 'A soft-edged mask tracks the subject so the text seems to pass behind it.',
-  'Spin transition': 'Both clips rotate 90° across the cut with matching motion blur.',
-  'Whip pan': 'A blurred pan out meets a blurred pan in, cut on the fastest frame.',
-  'Color grade': 'Shadows pushed teal, skin tones protected with a qualifier.',
-  'LUT': 'A film-emulation LUT at 60% opacity, under the main grade.',
-  'Screen recording': 'Captured at twice the resolution so every zoom stays sharp.',
-  'Zoom & pan': 'Smooth push-ins timed to each click, eased at both ends.',
-  'Fluid sim': 'Ink drops filmed in water, keyed and used as a matte for the titles.',
-  'Title design': 'One typeface, three weights, letter spacing opening as the shot slows.',
-  'Rhythm cut': 'Every cut lands on a kick drum, with double cuts on the snare fills.',
-  'J-cut': 'Audio from the next clip leads the picture by about twelve frames.',
-  'Split screen': 'Four synced takes in a grid, revealed one panel at a time.',
-  'L-cut': 'The speaker’s voice carries on over the listener’s reaction.',
-  'Datamosh': 'Keyframes removed so motion from one clip smears into the next.',
-  'Frame blending': 'Optical flow fills the in-between frames when the clip slows down.',
-  'Light leaks': 'Scanned film leaks in Add mode, faded on each cut.',
-  'Film grain': '16mm grain at low opacity to tie the shots together.',
-  '3D camera': 'A virtual camera orbits the product, with focus pulls on each turn.',
-  'Audio sync': 'Letters type on to the vocal, one per transient.',
-  'Overlay': 'A rain-on-glass plate composited over the shot, slightly out of focus.',
-  'Slow motion': 'Shot at 120 fps and conformed to 24 for a five-times slowdown.',
-  'Room tone': 'Room tone under every cut keeps the silence from jumping.',
-  'Loop': 'The last frame matches the first, so the clip plays forever.',
-  'Hard cut': 'No transitions at all: every cut lands on the beat.',
-  'Sound design': 'Whooshes and risers timed to each transition, ducked under the music.'
-};
-const S = "'Instrument Serif',Georgia,serif", N = "'Inter Tight',Arial,sans-serif", M = "'DM Mono',monospace";
-const ED = [
-  { t: 'Night drive, Shibuya', by: '@kaito.cuts', av: true, tech: ['Speed ramp', 'Light streaks'], sw: ['Premiere Pro', 'After Effects'], dur: '0:14', r: '16 / 9', bg: 'radial-gradient(120% 90% at 20% 80%,#43207A,transparent 60%),radial-gradient(90% 80% at 90% 10%,#0E3A6B,transparent 60%),#07070C', streak: 'rgba(160,190,255,.55)' },
-  { t: 'We cut on the breath', by: '@noor.frames', av: false, tech: ['Match cut', 'Sound bridge'], sw: ['DaVinci Resolve'], dur: '0:22', r: '4 / 5', bg: 'radial-gradient(80% 60% at 50% 0%,#2B3BA8,transparent 70%),radial-gradient(70% 50% at 50% 110%,#1C2580,transparent 70%),#0A0D2A', txt: 'We cut\non the\nbreath', tf: S, ts: 52, tc: '#F1EEE6' },
-  { t: 'Glass type reveal', by: '@mira.motion', av: true, tech: ['Kinetic type', 'Masking'], sw: ['After Effects'], dur: '0:08', r: '16 / 9', bg: 'linear-gradient(160deg,#1A0B33,#3A0F6B 45%,#0B0716)', txt: 'reveal', tf: N, ts: 56, tw: 500, tc: '#FFFFFF', streak: 'rgba(200,150,255,.35)' },
-  { t: 'Orbit transition', by: '@lio.edits', av: false, tech: ['Spin transition', 'Whip pan'], sw: ['Premiere Pro'], dur: '0:06', r: '1 / 1', bg: 'radial-gradient(60% 60% at 50% 50%,#F7F7F5,#DEDEDB)', ring: '#2A2A30' },
-  { t: 'Teal and orange, pushed', by: '@gradehouse', av: true, tech: ['Color grade', 'LUT'], sw: ['DaVinci Resolve'], dur: '0:18', r: '4 / 5', bg: 'linear-gradient(135deg,#0F5257,#1D8A8A 35%,#E0873A 70%,#7A2E12)', txt: 'before / after', tf: M, ts: 15, tc: '#FFFFFF' },
-  { t: 'Interface walkthrough', by: '@pixelorbit', av: true, tech: ['Screen recording', 'Zoom & pan'], sw: ['Screen Studio', 'After Effects'], dur: '0:31', r: '16 / 9', bg: 'linear-gradient(180deg,#F4F4F1,#E3E6EE)', ui: true },
-  { t: 'Ink bleed titles', by: '@hana.ink', av: false, tech: ['Fluid sim', 'Title design'], sw: ['After Effects', 'Blender'], dur: '0:12', r: '9 / 16', bg: 'radial-gradient(60% 40% at 50% 55%,#8A1218,transparent 70%),#0A0606', txt: 'BLEED', tf: N, ts: 60, tw: 700, tl: '.06em', tc: '#F3E9E4' },
-  { t: 'Side B montage', by: '@tapedeck', av: true, tech: ['Rhythm cut', 'J-cut'], sw: ['Premiere Pro'], dur: '0:45', r: '4 / 5', bg: 'linear-gradient(160deg,#FF6A2B,#C2261F 60%,#3A0A0A)', txt: 'SIDE B', tf: N, ts: 70, tw: 700, tl: '-.03em', tc: '#1A0A06' },
-  { t: 'Split-screen dialogue', by: '@noor.frames', av: false, tech: ['Split screen', 'L-cut'], sw: ['Final Cut Pro'], dur: '0:27', r: '16 / 9', bg: '#121214', grid: true },
-  { t: 'Datamosh chorus', by: '@glitchgarden', av: true, tech: ['Datamosh', 'Frame blending'], sw: ['Avidemux', 'After Effects'], dur: '0:16', r: '9 / 16', bg: 'linear-gradient(180deg,#1BFFB4 0 16%,#FF2BD6 16% 33%,#121212 33% 51%,#7B5CFF 51% 70%,#0E0E0E 70%)', streak: 'rgba(255,255,255,.35)' },
-  { t: 'Dust and light leaks', by: '@sunday.reel', av: false, tech: ['Light leaks', 'Film grain'], sw: ['DaVinci Resolve'], dur: '0:20', r: '4 / 5', bg: 'radial-gradient(70% 60% at 80% 20%,#FFC27A,transparent 60%),radial-gradient(60% 60% at 10% 90%,#B5452A,transparent 60%),#2A1710', txt: 'August', tf: S, ts: 64, ti: 'italic', tc: '#FFF4E3' },
-  { t: 'Product orbit 360', by: '@studio.halo', av: true, tech: ['3D camera', 'Speed ramp'], sw: ['Cinema 4D', 'After Effects'], dur: '0:10', r: '1 / 1', bg: 'radial-gradient(50% 50% at 50% 50%,#2C2C38,#0B0B0E 72%)', ring: 'rgba(185,194,255,.7)' },
-  { t: 'Typewriter lyric', by: '@kaito.cuts', av: true, tech: ['Kinetic type', 'Audio sync'], sw: ['After Effects'], dur: '0:09', r: '16 / 9', bg: '#EFE9DC', txt: 'and the city hums back_', tf: M, ts: 24, tc: '#1B1B1B' },
-  { t: 'Rain on the lens', by: '@mira.motion', av: true, tech: ['Overlay', 'Slow motion'], sw: ['Premiere Pro'], dur: '0:15', r: '9 / 16', bg: 'linear-gradient(180deg,#0C2C33,#145A5E 55%,#0A1F24)', streak: 'rgba(200,240,240,.25)' },
-  { t: 'J-cut interview', by: '@docuframe', av: false, tech: ['J-cut', 'Room tone'], sw: ['Avid Media Composer'], dur: '1:04', r: '16 / 9', bg: 'radial-gradient(80% 90% at 30% 40%,#5A3B24,transparent 60%),#120D0A', txt: '“I never planned\nto stay.”', tf: S, ts: 34, tc: '#F5ECE0' },
-  { t: 'Countdown loop', by: '@lio.edits', av: false, tech: ['Loop', 'Hard cut'], sw: ['Premiere Pro'], dur: '0:03', r: '1 / 1', bg: '#F2F2EE', txt: '3', tf: N, ts: 200, tw: 600, tl: '-.04em', tc: '#0C0C0E' }
-];
 const SUGGEST = ['Speed ramp', 'Match cut', 'Kinetic type', 'Color grade', 'Datamosh'];
 const SK = ['16 / 9', '4 / 5', '9 / 16', '1 / 1', '4 / 5', '16 / 9', '9 / 16', '4 / 5'];
 const DOCK = [['home', 'Home', 'M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z'], ['new', 'Add an edit', 'M12 5v14M5 12h14'], ['boards', 'Your boards', 'M7 4.5h10a.5.5 0 0 1 .5.5v14.5L12 16l-5.5 3.5V5a.5.5 0 0 1 .5-.5z'], ['galaxy', 'Galaxy view', 'M12 3.5l1.7 5.3 5.3 1.7-5.3 1.7L12 17.5l-1.7-5.3L5 10.5l5.3-1.7z']];
-const PER = 16, MAXP = 3;
+const PER = 16;
 const shape = (o) => o === 'L' ? { o, vw: '90%', vh: 'auto', vr: '16 / 9', rad: '14px' } : { o, vw: 'auto', vh: '88%', vr: '9 / 16', rad: '30px' };
 const PATTERN = ['L', 'P', 'P', 'P', 'L', 'P', 'P', 'P', 'L'];
-const AGO = ['New', 'Updated', '2d ago', '3d ago', '5d ago', '1w ago'];
 const HUES = [188, 205, 225, 255, 280, 315, 350, 12, 28, 40, 52, 95];
 const LIGHT = [16, 24, 32, 41, 50, 60, 70, 80, 89];
 const hsl2hex = (h, s, l) => { s /= 100; l /= 100; const k = n => (n + h / 30) % 12, a = s * Math.min(l, 1 - l), f = n => l - a * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1))); return '#' + [f(0), f(8), f(4)].map(x => Math.round(x * 255).toString(16).padStart(2, '0')).join('').toUpperCase(); };
 const SWATCHES = [...Array.from({ length: 12 }, (_, c) => hsl2hex(0, 0, 100 - c * (100 / 11))), ...LIGHT.flatMap(l => HUES.map(h => hsl2hex(h, l < 30 ? 70 : 82, l)))];
 const hex2rgb = (x) => { const m = (x || '').replace('#', ''); return [0, 2, 4].map(i => parseInt(m.slice(i, i + 2), 16) || 0); };
-const edRgb = (e) => { const m = e.bg.match(/#[0-9A-Fa-f]{6}/g) || ['#808080']; const pick = m.length > 1 ? m[m.length > 2 ? 1 : 0] : m[0]; return hex2rgb(pick); };
+const edRgbs = (e) => ((e.colours && e.colours.length ? e.colours : (e.bg.match(/#[0-9A-Fa-f]{6}/g) || ['#808080'])).slice(0, 3)).map(hex2rgb);
 const IDEAS = [['Transitions', 3], ['Color grade', 4], ['Kinetic type', 2], ['Datamosh', 9], ['Music Videos', 7], ['Documentaries', 14]];
 const BROWSE = [
   ['cat', 'Categories', 'What kind of work is it?', ['Cinematic', 'Short-form Content', 'Music Videos', 'Commercials & Ads', 'Motion Design', 'Documentaries']],
   ['fmt', 'Format', 'What format or style of video are you exploring?', ['Reels', 'TikTok', 'YouTube Shorts', 'YouTube Videos', 'Vertical Videos', 'Horizontal Videos']],
   ['tq', 'Technique', 'What editing technique do you want to discover?', ['Speed Ramping', 'Match Cuts', 'Masking', 'Motion Tracking', 'Transitions', 'Motion Blur']],
   ['seq', 'Creative Sequences', 'How is the video structured, or how does the edit progress?', ['Intro & Hooks', 'Scene Transitions', 'Beat Synchronization', 'Build-ups & Drops', 'Montage Sequences', 'Before & After']]
-];
-const TAGS = [
-  { cat: ['Cinematic'], fmt: ['YouTube Videos', 'Horizontal Videos'], tq: ['Speed Ramping', 'Motion Blur'], seq: ['Intro & Hooks', 'Beat Synchronization'] },
-  { cat: ['Cinematic', 'Documentaries'], fmt: ['Reels'], tq: ['Match Cuts', 'Transitions'], seq: ['Scene Transitions'] },
-  { cat: ['Motion Design'], fmt: ['YouTube Videos', 'Horizontal Videos'], tq: ['Masking', 'Motion Tracking'], seq: ['Intro & Hooks'] },
-  { cat: ['Short-form Content'], fmt: ['Reels', 'TikTok'], tq: ['Transitions', 'Motion Blur'], seq: ['Scene Transitions'] },
-  { cat: ['Cinematic', 'Commercials & Ads'], fmt: ['Reels'], tq: ['Masking'], seq: ['Before & After'] },
-  { cat: ['Commercials & Ads', 'Motion Design'], fmt: ['YouTube Videos', 'Horizontal Videos'], tq: ['Motion Tracking', 'Masking'], seq: ['Montage Sequences'] },
-  { cat: ['Motion Design', 'Music Videos'], fmt: ['TikTok', 'YouTube Shorts', 'Vertical Videos'], tq: ['Masking', 'Transitions'], seq: ['Intro & Hooks'] },
-  { cat: ['Music Videos'], fmt: ['Reels'], tq: ['Match Cuts', 'Transitions'], seq: ['Beat Synchronization', 'Montage Sequences'] },
-  { cat: ['Documentaries', 'Cinematic'], fmt: ['YouTube Videos', 'Horizontal Videos'], tq: ['Masking'], seq: ['Scene Transitions'] },
-  { cat: ['Music Videos', 'Short-form Content'], fmt: ['TikTok', 'YouTube Shorts', 'Vertical Videos'], tq: ['Transitions', 'Motion Blur'], seq: ['Build-ups & Drops'] },
-  { cat: ['Cinematic', 'Documentaries'], fmt: ['Reels'], tq: ['Transitions'], seq: ['Montage Sequences'] },
-  { cat: ['Commercials & Ads', 'Motion Design'], fmt: ['Reels'], tq: ['Speed Ramping', 'Motion Tracking'], seq: ['Build-ups & Drops'] },
-  { cat: ['Music Videos', 'Motion Design'], fmt: ['YouTube Videos', 'Horizontal Videos'], tq: ['Motion Tracking'], seq: ['Beat Synchronization'] },
-  { cat: ['Cinematic', 'Short-form Content'], fmt: ['TikTok', 'YouTube Shorts', 'Vertical Videos'], tq: ['Motion Blur', 'Speed Ramping'], seq: ['Intro & Hooks'] },
-  { cat: ['Documentaries'], fmt: ['YouTube Videos', 'Horizontal Videos'], tq: ['Match Cuts'], seq: ['Scene Transitions'] },
-  { cat: ['Short-form Content', 'Commercials & Ads'], fmt: ['Reels', 'TikTok'], tq: ['Transitions'], seq: ['Intro & Hooks', 'Build-ups & Drops'] }
 ];
 const ROLES = ['Video Editor', 'Motion Designer', 'Colorist', 'Director', 'Creative Director', 'Producer', 'Other'];
 const TOPICS = [['Transitions', 3], ['Speed ramps', 0], ['Kinetic type', 2], ['Color grading', 4], ['Music videos', 7], ['Short-form', 15], ['Documentary', 14], ['Motion graphics', 5], ['3D & CGI', 11], ['Glitch & datamosh', 9], ['Title sequences', 6], ['Film looks', 10]];
@@ -149,7 +68,14 @@ export class UvLogic extends DCLogic {
     super(props);
     // Start on the screen the URL names.
     const r = props && props.route;
-    if (r && r.view !== 'grid') { this.state.view = r.view; if (r.view === 'detail' && ED[r.cur]) this.state.cur = r.cur; }
+    // Real edits (or the prototype's samples when there's no backend). Indexes into
+    // this.ed identify an edit for the session; new ones are appended.
+    this.ed = ((props && props.edits) || []).slice();
+    this.details = {};
+    const dt = props && props.detail;
+    if (dt) { this.details[dt.publicId] = dt; if (!this.ed.some(x => x.publicId === dt.publicId)) this.ed.push(dt); }
+    if (props && props.demo) Object.assign(this.state, { saved: { 0: 8, 2: 7, 3: 6, 5: 5, 7: 4, 9: 3, 10: 2, 13: 1 }, boardOf: { 3: 'Transitions to steal', 9: 'Transitions to steal', 0: 'Transitions to steal', 5: 'Colour references', 13: 'Colour references', 2: 'Type in motion' }, boardList: ['Transitions to steal', 'Colour references', 'Type in motion', 'Client moodboard'] });
+    if (r && r.view !== 'grid') { this.state.view = r.view; if (r.view === 'detail') { const i = this.ed.findIndex(x => x.publicId === r.id); if (i >= 0) this.state.cur = i; } }
     // Signed in: start from the account (name, answers, settings).
     const sess = props && props.session, me = sess ? { user: sess.user, profile: sess.profile } : null, pr = me && me.profile;
     this.state.me = me;
@@ -230,12 +156,12 @@ export class UvLogic extends DCLogic {
   // Keep the address bar in step with the screen, and follow back/forward.
   syncUrl() {
     if (typeof window === 'undefined') return;
-    const s = this.state, p = pathForRoute({ view: s.view, cur: s.cur });
+    const s = this.state, e = this.ed[s.cur], p = pathForRoute({ view: s.view === 'detail' && !e ? 'grid' : s.view, id: e && e.publicId });
     if (window.location.pathname !== p) window.history.pushState(null, '', p);
   }
   onPopState() {
     const r = parseAppPath(window.location.pathname); if (!r) return;
-    if (r.view === 'detail') { if (r.cur !== this.state.cur || this.state.view !== 'detail') this.open(ED[r.cur] ? r.cur : 0); }
+    if (r.view === 'detail') { const i = this.ed.findIndex(x => x.publicId === r.id); if (i >= 0 && (i !== this.state.cur || this.state.view !== 'detail')) this.open(i); }
     else if (r.view === 'new') this.openCreate();
     else if (r.view === 'saved') this.openSaved();
     else if (r.view === 'galaxy') this.openGal();
@@ -263,7 +189,7 @@ export class UvLogic extends DCLogic {
     }
     return super.setState(o, cb);
   }
-  state = { recent: ['speed ramp', 'match cut'], stage: 'onb', intro: true, step: 1, name: '', role: '', studio: '', picks: [], q: '', draft: '', loading: true, pages: 1, more: false, view: 'grid', cur: 0, dLoading: false, saved: { 0: 8, 2: 7, 3: 6, 5: 5, 7: 4, 9: 3, 10: 2, 13: 1 }, boardOf: { 3: 'Transitions to steal', 9: 'Transitions to steal', 0: 'Transitions to steal', 5: 'Colour references', 13: 'Colour references', 2: 'Type in motion' }, boardList: ['Transitions to steal', 'Colour references', 'Type in motion', 'Client moodboard'], sBoard: 'all', sSort: 'recent', dock: false, cDrafts: [], ...UvLogic.prototype.blankForm() };
+  state = { recent: ['speed ramp', 'match cut'], stage: 'onb', intro: true, step: 1, name: '', role: '', studio: '', picks: [], q: '', draft: '', loading: false, pages: 1, more: false, view: 'grid', cur: 0, dLoading: false, saved: {}, boardOf: {}, boardList: [], sBoard: 'all', sSort: 'recent', dock: false, cDrafts: [], ...UvLogic.prototype.blankForm() };
   slideSync() {
     try {
       document.querySelectorAll('[data-slide]').forEach(c => {
@@ -301,7 +227,6 @@ export class UvLogic extends DCLogic {
     // Drop the one-off ?signin / ?onb / ?auth_error flags from the address bar.
     if (flags.authError || flags.onb || flags.signin) { try { window.history.replaceState(null, '', window.location.pathname); } catch (e) {} }
     try { this.mqDark = window.matchMedia('(prefers-color-scheme: light)'); this.onMq = () => { if ((this.state.theme || 'dark') === 'system') this.applyTheme('system'); }; this.mqDark.addEventListener && this.mqDark.addEventListener('change', this.onMq); } catch (e) {}
-    this.t1 = setTimeout(() => this.setState({ loading: false }), 1100);
     this.onDocDown = (ev) => { const t = ev.target; if (t && t.closest && t.closest('[data-uv-search]')) return; this.closePops(); };
     document.addEventListener('pointerdown', this.onDocDown, true);
   }
@@ -314,30 +239,41 @@ export class UvLogic extends DCLogic {
   }
   openSearchPop() { clearTimeout(this.popT); if (this.state.sOpen && !this.state.sOut) return; this.setState({ sOpen: true, sOut: false, cOpen: false, cOut: false, browse: false }); }
   toggleColorPop() { clearTimeout(this.popT); if (this.state.cOpen && !this.state.cOut) { this.closePops(); return; } this.setState({ cOpen: true, cOut: false, sOpen: false, sOut: false, browse: false, cSel: this.state.cSel || '#000000' }); }
-  componentWillUnmount() { clearTimeout(this.hT); try { window.removeEventListener('popstate', this.onPop); window.removeEventListener('resize', this.onSlRs); cancelAnimationFrame(this.slR); } catch (e) {} try { this.mqDark && this.mqDark.removeEventListener('change', this.onMq); } catch (e) {} clearTimeout(this.ptA); clearTimeout(this.ptB); clearTimeout(this.ptC); clearTimeout(this.popOff); cancelAnimationFrame(this.crRaf); this.galUnmount && this.galUnmount(); clearTimeout(this.unT); clearTimeout(this.tsT); clearInterval(this.pI); clearTimeout(this.cpT); clearTimeout(this.popOn); clearInterval(this.eggI); clearTimeout(this.eggT); clearTimeout(this.fT); document.removeEventListener('pointerdown', this.onDocDown, true); clearTimeout(this.popT); clearTimeout(this.t1); clearTimeout(this.t2); clearTimeout(this.t3); clearTimeout(this.dT); if (this.io) this.io.disconnect(); }
-  maxP(base) { return base.length >= 12 ? MAXP : 1; }
-  list() { const f = this.state.facet, q = this.state.q.trim().toLowerCase(), all = ED.map((e, i) => ({ e, i }));
-    if (f && f.k === 'color') { const want = (f.list || [f.v]).map(hex2rgb), d = (e) => Math.min(...want.map(w => { const r = edRgb(e); return Math.hypot(r[0] - w[0], (r[1] - w[1]) * 1.2, r[2] - w[2]); })); return all.slice().sort((a, b) => d(a.e) - d(b.e)).slice(0, 6); }
-    if (f) return all.filter(({ i }) => TAGS[i][f.k].includes(f.v));
-    return (q ? all.filter(({ e, i }) => (e.t + ' ' + e.by + ' ' + e.tech.join(' ') + ' ' + Object.values(TAGS[i]).flat().join(' ')).toLowerCase().includes(q)) : all).sort((a, b) => (b.e.mine ? 1 : 0) - (a.e.mine ? 1 : 0)); }
+  componentWillUnmount() { clearTimeout(this.hT); clearTimeout(this.crSaveT); clearInterval(this.crPollI); if (this.crUp) this.crUp.abort(); if (this.dtCtl) this.dtCtl.destroy(); if (this.crCtl) this.crCtl.destroy(); try { window.removeEventListener('popstate', this.onPop); window.removeEventListener('resize', this.onSlRs); cancelAnimationFrame(this.slR); } catch (e) {} try { this.mqDark && this.mqDark.removeEventListener('change', this.onMq); } catch (e) {} clearTimeout(this.ptA); clearTimeout(this.ptB); clearTimeout(this.ptC); clearTimeout(this.popOff); cancelAnimationFrame(this.crRaf); this.galUnmount && this.galUnmount(); clearTimeout(this.unT); clearTimeout(this.tsT); clearInterval(this.pI); clearTimeout(this.cpT); clearTimeout(this.popOn); clearInterval(this.eggI); clearTimeout(this.eggT); clearTimeout(this.fT); document.removeEventListener('pointerdown', this.onDocDown, true); clearTimeout(this.popT); clearTimeout(this.t1); clearTimeout(this.t2); clearTimeout(this.t3); clearTimeout(this.dT); if (this.io) this.io.disconnect(); }
+  maxP(base) { return Math.max(1, Math.ceil(base.length / PER)); }
+  // Visible edits: published ones, plus the viewer's own still processing; theirs first,
+  // then newest first.
+  all() {
+    const rank = (e) => (e.status === 'published' ? 1 : 0);
+    return this.ed.map((e, i) => ({ e, i })).filter(({ e }) => e.status === 'published' || e.mine)
+      .sort((a, b) => rank(a.e) - rank(b.e) || (Date.parse(b.e.publishedAt || 0) || 0) - (Date.parse(a.e.publishedAt || 0) || 0) || a.i - b.i);
+  }
+  list() { const f = this.state.facet, q = this.state.q.trim().toLowerCase(), all = this.all();
+    if (f && f.k === 'color') { const want = (f.list || [f.v]).map(hex2rgb), d = (e) => Math.min(...want.flatMap(w => edRgbs(e).map(r => Math.hypot(r[0] - w[0], (r[1] - w[1]) * 1.2, r[2] - w[2])))); return all.filter(o => o.e.status === 'published').sort((a, b) => d(a.e) - d(b.e)).slice(0, 6); }
+    if (f) return all.filter(({ e }) => (e.tags[f.k] || []).includes(f.v));
+    return q ? all.filter(({ e }) => (e.t + ' ' + e.by + ' ' + e.byName + ' ' + e.tech.join(' ') + ' ' + Object.values(e.tags).flat().join(' ')).toLowerCase().includes(q)) : all; }
   search(q, facet) {
     clearTimeout(this.t1); clearTimeout(this.t2);
     const recent = q ? [q, ...(this.state.recent || []).filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 2) : (this.state.recent || []);
     this.closePops();
-    this.setState({ q, draft: q, recent, facet: facet || null, browse: false, loading: true, pages: 1, more: false, view: 'grid' });
+    this.setState({ q, draft: q, recent, facet: facet || null, browse: false, loading: false, pages: 1, more: false, view: 'grid' });
     try { window.scrollTo({ top: 0 }); } catch (e) {}
-    this.t1 = setTimeout(() => this.setState({ loading: false }), 800);
   }
   loadMore() {
     const s = this.state; if (s.loading || s.more || s.view !== 'grid' || s.pages >= this.maxP(this.list()) || !this.list().length) return;
-    this.setState({ more: true });
-    this.t2 = setTimeout(() => this.setState({ more: false, pages: this.state.pages + 1 }), 1000);
+    this.setState({ pages: s.pages + 1 });
   }
   open(i) {
     clearTimeout(this.t3);
-    this.stopPlay(); this.setState({ from: this.state.view === 'saved' || this.state.view === 'galaxy' ? this.state.view : this.state.view === 'detail' ? (this.state.from || 'grid') : 'grid', view: 'detail', cur: i, dLoading: true, pos: 0, playing: false, started: false, selStep: null, whyOpen: {}, copied: false, bdOpen: false });
+    const e = this.ed[i]; if (!e) return;
+    const known = !!this.details[e.publicId];
+    this.stopPlay(); this.setState({ from: this.state.view === 'saved' || this.state.view === 'galaxy' ? this.state.view : this.state.view === 'detail' ? (this.state.from || 'grid') : 'grid', view: 'detail', cur: i, dLoading: !known, pos: 0, playing: false, started: false, selStep: null, whyOpen: {}, copied: false, bdOpen: false });
     try { window.scrollTo({ top: 0 }); } catch (e) {}
-    this.t3 = setTimeout(() => this.setState({ dLoading: false }), 900);
+    if (!known && this.props.api) this.props.api.fetchEdit(e.publicId).then((d) => {
+      if (d) { this.details[e.publicId] = d; Object.assign(e, d); }
+      if (this.state.cur === i) this.setState({ dLoading: false });
+      if (!d) this.toast('Couldn’t load that edit');
+    }, () => { if (this.state.cur === i) this.setState({ dLoading: false }); this.toast('Couldn’t load that edit'); });
   }
   onbNext() {
     const s = this.state;
@@ -380,11 +316,11 @@ export class UvLogic extends DCLogic {
     let n = 0;
     const groups = BROWSE.filter(([k]) => nav === 'trend' || nav === k).map(([k, label, q, list]) => {
       const items = list.filter(v => !fq || v.toLowerCase().includes(fq));
-      const cards = items.map((v, j) => { const hits = ED.map((e, i) => ({ e, i })).filter(({ i }) => TAGS[i][k].includes(v)).slice(0, 2);
+      const cards = items.map((v, j) => { const hits = this.all().filter(({ e }) => e.status === 'published' && (e.tags[k] || []).includes(v)).slice(0, 2);
         return { key: k + j, label: v, span: j === 2 || j === 5 ? 2 : 1, dl: (.12 + (n++) * .025).toFixed(3) + 's', thumbs: hits.map(({ e }, t) => mini(e, t)), go: () => { this.closeFilter(); this.search(v, { k, v, g: label }); } }; });
       return { key: k, label, cards };
     }).filter(g => g.cards.length);
-    const eds = []; ED.forEach(e => { if (!eds.find(x => x.by === e.by)) eds.push(e); });
+    const eds = []; this.all().forEach(({ e }) => { if (e.status === 'published' && !eds.find(x => x.by === e.by)) eds.push(e); });
     return {
       fShow: !!s.fOpen, fAnim: s.fOut ? 'out' : 'in', fq: s.fq || '', fTrending: nav === 'trend' && !fq, fSections: groups, fEmpty: !groups.length,
       fNav: NAV.map(([k, label, d], j) => ({ key: k, label, d, cur: nav === k ? 'true' : 'false', bg: nav === k ? 'var(--u-sf3)' : 'transparent', dl: (.06 + j * .03).toFixed(2) + 's', pick: () => this.setState({ fNav: k }) })),
@@ -402,7 +338,7 @@ export class UvLogic extends DCLogic {
     const r = el.getBoundingClientRect(), now = Date.now(), kinds = ['poster', 'clap', 'reel', 'play', 'strip', 'poster'];
     const alive = (this.state.drops || []).filter(d => d.end > now);
     if (alive.length > 28) { this.setState({ drops: alive }); return; }
-    const add = [0, 1].map(() => { const k = kinds[Math.floor(Math.random() * kinds.length)], dur = 1.6 + Math.random() * 1.1, e = ED[Math.floor(Math.random() * ED.length)];
+    const add = [0, 1].map(() => { const k = kinds[Math.floor(Math.random() * kinds.length)], dur = 1.6 + Math.random() * 1.1, e = DEMO[Math.floor(Math.random() * DEMO.length)];
       this.dropN = (this.dropN || 0) + 1;
       return { key: 'd' + this.dropN, kind: k, x: (r.left + r.width / 2) + 'px', y: (r.top + r.height / 2) + 'px', dx: Math.round(60 + Math.random() * Math.min(900, innerWidth * .6)) + 'px', up: -Math.round(40 + Math.random() * 120) + 'px', r: Math.round((Math.random() < .5 ? -1 : 1) * (120 + Math.random() * 420)) + 'deg', dur: dur.toFixed(2) + 's', bg: e.bg, end: now + dur * 1000 + 100 }; });
     this.setState({ drops: [...alive, ...add] });
@@ -448,7 +384,7 @@ export class UvLogic extends DCLogic {
       help: mode === 'globe' ? 'Drag or scroll to turn the globe, click an edit to open it' : 'Drag to wander, scroll to zoom, click an edit to open it', zoomIn: () => this.galZoom(1.25), zoomOut: () => this.galZoom(1 / 1.25),
     };
   }
-  galIds(f) { const all = ED.map((e, i) => ({ e, i })); return (f === 'v' ? all.filter(o => o.e.r === '9 / 16' || o.e.r === '4 / 5') : f === 'w' ? all.filter(o => o.e.r === '16 / 9') : all).map(o => o.i); }
+  galIds(f) { const all = this.all().filter(o => o.e.status === 'published'); return (f === 'v' ? all.filter(o => o.e.fmt === 'portrait') : f === 'w' ? all.filter(o => o.e.fmt === 'landscape') : all).map(o => o.i); }
   galZoom(k) { if (this.gx) this.gx.zT = Math.max(.5, Math.min(2.2, this.gx.zT * k)); }
   galMount(el) {
     if (this.gx && this.gx.el === el) return;
@@ -469,13 +405,13 @@ export class UvLogic extends DCLogic {
       nodes.appendChild(n);
       return { b: bl, n, f: n.firstChild, pic: n.firstChild.firstChild, txt: n.firstChild.firstChild.firstChild, lab: n.lastChild, lt: n.lastChild.firstChild, ld: n.lastChild.lastChild, key: '', i: -1, s: 1 };
     };
-    const fill = (o, i, globe) => { const e = ED[i]; o.i = i; o.n.dataset.i = i; const r = e.r.split('/').map(Number), ar = r[0] / r[1], M = globe ? 96 : 92; const w = ar >= 1 ? M : M * ar, h = ar >= 1 ? M / ar : M;
+    const fill = (o, i, globe) => { const e = this.ed[i]; o.i = i; o.n.dataset.i = i; const r = e.r.split('/').map(Number), ar = r[0] / r[1], M = globe ? 96 : 92; const w = ar >= 1 ? M : M * ar, h = ar >= 1 ? M / ar : M;
       o.pic.style.width = w.toFixed(1) + 'px'; o.pic.style.height = h.toFixed(1) + 'px'; o.pic.style.background = e.bg;
       o.txt.textContent = e.txt || ''; o.txt.style.fontFamily = e.tf || 'inherit'; o.txt.style.fontWeight = e.tw || 400; o.txt.style.fontStyle = e.ti || 'normal'; o.txt.style.color = e.tc || 'inherit'; o.txt.style.letterSpacing = e.tl || '0'; o.txt.style.fontSize = Math.max(4, Math.round((e.ts || 40) * (ar >= 1 ? .16 : .2) * 62 / 62)) + 'px';
       o.lt.textContent = e.t; o.ld.textContent = e.dur; };
     const pick = (cx, cy, n) => { if (n < 3) return ((cx + cy) % n + n) % n; const b = (x, y) => Math.floor(hash(x * 1.37 + .5, y * 2.11 - .3) * n); let v = b(cx, cy); const L = b(cx - 1, cy), U = b(cx, cy - 1), U2 = b(cx + 1, cy - 1); for (let t = 0; t < n && (v === L || v === U || v === U2); t++) v = (v + 1) % n; return v; };
     const hide = (from) => { for (let j = from; j < g.pool.length; j++) { const o = g.pool[j]; o.n.style.display = 'none'; o.b.style.display = 'none'; o.key = ''; } };
-    const showTip = () => { const o = g.pool.find(x => x.i === g.hi && x.n.style.display !== 'none' && x.hov); if (g.hi < 0 || g.drag || g.mode === 'focus' || !o) { g.tip.style.opacity = '0'; return; } const e = ED[g.hi]; if (g.tipI !== g.hi) { g.tip.firstChild.textContent = e.t; g.tip.lastChild.textContent = e.dur; g.tipI = g.hi; } const W = el.clientWidth, tx = Math.min(W - 220, g.mx + 16), ty = g.my + 18; g.tip.style.opacity = '1'; g.tip.style.transform = 'translate3d(' + tx.toFixed(0) + 'px,' + ty.toFixed(0) + 'px,0)'; };
+    const showTip = () => { const o = g.pool.find(x => x.i === g.hi && x.n.style.display !== 'none' && x.hov); if (g.hi < 0 || g.drag || g.mode === 'focus' || !o) { g.tip.style.opacity = '0'; return; } const e = this.ed[g.hi]; if (g.tipI !== g.hi) { g.tip.firstChild.textContent = e.t; g.tip.lastChild.textContent = e.dur; g.tipI = g.hi; } const W = el.clientWidth, tx = Math.min(W - 220, g.mx + 16), ty = g.my + 18; g.tip.style.opacity = '1'; g.tip.style.transform = 'translate3d(' + tx.toFixed(0) + 'px,' + ty.toFixed(0) + 'px,0)'; };
     const tick = () => {
       g.raf = requestAnimationFrame(tick);
       const st = this.state, mode = st.galMode || 'grid', W = el.clientWidth, H = el.clientHeight, ids = this.galIds(st.galFilter || 'all'), fk = st.galFilter || 'all';
@@ -548,7 +484,7 @@ export class UvLogic extends DCLogic {
   openSaved() { if (!this.requireAuth('boards', '/saved')) return; this.closePops && this.closePops(); this.stopPlay && this.stopPlay(); this.setState({ view: 'saved', sAdding: false }); try { window.scrollTo({ top: 0 }); } catch (e) {} }
   savedVals(s) {
     const saved = s.saved || {}, bo = s.boardOf || {}, list = s.boardList || [];
-    const ids = Object.keys(saved).map(Number).filter(i => ED[i]);
+    const ED = this.ed, ids = Object.keys(saved).map(Number).filter(i => ED[i]);
     const inB = (b) => ids.filter(i => b === 'all' ? true : b === '' ? !bo[i] : bo[i] === b);
     const sel = list.includes(s.sBoard) || s.sBoard === 'all' || s.sBoard === '' ? s.sBoard : 'all';
     const sorted = (arr) => [...arr].sort(s.sSort === 'az' ? (a, b) => ED[a].t.localeCompare(ED[b].t) : (a, b) => saved[b] - saved[a]);
@@ -571,7 +507,7 @@ export class UvLogic extends DCLogic {
         open: () => this.open(i),
         move: (ev) => { const v = ev.target.value, m = { ...(this.state.boardOf || {}) }; if (v) m[i] = v; else delete m[i]; this.setState({ boardOf: m }); this.toast(v ? 'Moved to ' + v : 'Taken off its board'); },
         unsave: (ev) => { const go = () => { const sv = { ...this.state.saved }, was = sv[i], wb = (this.state.boardOf || {})[i]; if (was == null) return; delete sv[i]; clearTimeout(this.unT); this.setState({ saved: sv, sUndo: { i, was, wb } }); this.unT = setTimeout(() => this.setState({ sUndo: null }), 4000); }; let reduce = false; try { reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {} const li = ev && ev.currentTarget && ev.currentTarget.closest ? ev.currentTarget.closest('.sv-item') : null; if (!li || reduce) { go(); return; } li.classList.add('sv-out'); setTimeout(go, 200); } }; }),
-      hasUndo: !!s.sUndo, undoTitle: s.sUndo ? ED[s.sUndo.i].t : '',
+      hasUndo: !!s.sUndo, undoTitle: s.sUndo && ED[s.sUndo.i] ? ED[s.sUndo.i].t : '',
       undo: () => { const u = this.state.sUndo; if (!u) return; clearTimeout(this.unT); const m = { ...(this.state.boardOf || {}) }; if (u.wb) m[u.i] = u.wb; this.setState({ saved: { ...this.state.saved, [u.i]: u.was }, boardOf: m, sUndo: null }); },
       adding: !!s.sAdding, notAdding: !s.sAdding, bName: s.sBName || '',
       startBoard: () => this.setState({ sAdding: true, sBName: '' }), cancelBoard: () => this.setState({ sAdding: false }),
@@ -581,22 +517,110 @@ export class UvLogic extends DCLogic {
       addBoard: (ev) => { ev.preventDefault(); const v = (this.state.sBName || '').trim(); if (!v) return; const L = this.state.boardList || []; if (L.some(x => x.toLowerCase() === v.toLowerCase())) { this.setState({ sAdding: false, sBoard: L.find(x => x.toLowerCase() === v.toLowerCase()) }); return; } this.setState({ boardList: [...L, v], sAdding: false, sBoard: v }); this.toast('Board “' + v + '” created'); },
     };
   }
-  blankForm() { return { cUrl: '', cFile: '', cSize: 0, cDur: 0, cRatio: '', cFmt: '9 / 16', cTitle: '', cDesc: '', cBoard: '', cTechs: [], cTq: '', cSw: [], cCredit: '', cMarks: [], cErr: '', cUrlDraft: '', cDraftId: null, cDirty: false, cTried: false, cDrag: false, cAdd: null, cAddText: '', cPlaying: true, cLastMark: null }; }
-  openCreate() { if (!this.requireAuth('create', '/new')) return; this.closePops && this.closePops(); this.setState({ view: 'new', ...(this.state.cTitle === undefined ? this.blankForm() : {}) }); try { window.scrollTo({ top: 0 }); } catch (e) {} }
-  cSet(o) { this.setState({ ...o, cDirty: true }); }
-  crLoop() { cancelAnimationFrame(this.crRaf); const mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0'); const step = () => { this.crRaf = requestAnimationFrame(step); const v = this.crVid, b = this.crBarEl; if (!v || !b) return; const d = v.duration || this.state.cDur || 0, t = v.currentTime || 0, x = d ? t / d : 0; if (this.crFillEl) this.crFillEl.style.transform = 'scaleX(' + x.toFixed(4) + ')'; if (this.crHeadEl) this.crHeadEl.style.transform = 'translateX(' + (x * b.clientWidth).toFixed(1) + 'px)'; if (this.crTimeEl) { const tx = mmss(t) + ' / ' + mmss(d); if (this.crTimeEl.textContent !== tx) this.crTimeEl.textContent = tx; } b.setAttribute('aria-valuenow', String(Math.round(t))); b.setAttribute('aria-valuetext', mmss(t)); if (this.state.cPlaying && v.paused && !v.seeking && t >= d - .05) this.setState({ cPlaying: false }); }; step(); }
+  blankForm() { return { cUrl: '', cFile: '', cSize: 0, cDur: 0, cRatio: '', cFmt: '9 / 16', cFmtTouched: false, cTitle: '', cDesc: '', cBoard: '', cTechs: [], cTq: '', cSw: [], cCredit: '', cCreditName: '', cRights: false, cMarks: [], cErr: '', cUrlDraft: '', cDraftId: null, cDirty: false, cTried: false, cDrag: false, cAdd: null, cAddText: '', cPlaying: true, cLastMark: null, cVideo: null, cUp: null, cSaving: false, cPublishing: false, cImporting: false }; }
+  openCreate() {
+    if (!this.requireAuth('create', '/new')) return;
+    this.closePops && this.closePops(); this.setState({ view: 'new', ...(this.state.cTitle === undefined ? this.blankForm() : {}) }); try { window.scrollTo({ top: 0 }); } catch (e) {}
+    this.loadDrafts();
+  }
+  loadDrafts() {
+    if (this.crDraftsLoaded || !this.props.api || !this.signedIn()) return;
+    this.crDraftsLoaded = true;
+    this.props.api.listDrafts().then((list) => this.setState({ cDrafts: list || [] }), () => { this.crDraftsLoaded = false; });
+  }
+  // Every form change marks the draft dirty and schedules an autosave.
+  cSet(o) { this.crRev = (this.crRev || 0) + 1; this.setState({ ...o, cDirty: true }); this.autosave(); }
+  autosave() { clearTimeout(this.crSaveT); this.crSaveT = setTimeout(() => this.saveNow(false), 1200); }
+  draftPayload() {
+    const s = this.state;
+    return { title: s.cTitle || '', description: s.cDesc || '', original_link: s.cCredit || '', credit_name: s.cCreditName || '', format: FMT_OF_RATIO[s.cFmt] || 'portrait',
+      markers: (s.cMarks || []).filter(m => m.name.trim()).map(m => ({ t_ms: Math.round(m.sec * 1000), name: m.name.trim().slice(0, 60) })).slice(0, LIMITS.maxMarkers), rights: !!s.cRights };
+  }
+  // Saves the form to its draft (creating it on first save). Resolves to the draft id.
+  saveNow(manual) {
+    clearTimeout(this.crSaveT);
+    const s = this.state, api = this.props.api;
+    if (!api || !this.signedIn()) return Promise.resolve(null);
+    if (this.crSaving) { this.crResave = true; return this.crSaving; }
+    const empty = !s.cTitle && !s.cDesc && !s.cVideo && !(s.cMarks || []).length && !s.cCredit;
+    if (!s.cDraftId && empty && !manual) return Promise.resolve(null);
+    const rev = this.crRev || 0, payload = this.draftPayload(), video = s.cVideo;
+    this.setState({ cSaving: true });
+    this.crSaving = api.saveDraft({ id: s.cDraftId, videoId: video ? video.id : null, payload }).then((r) => {
+      this.crSaving = null;
+      if (!r.ok) { this.setState({ cSaving: false }); if (manual) this.toast('Couldn’t save the draft. Try again.'); return null; }
+      const entry = { id: r.id, updatedAt: r.updatedAt, payload, video };
+      const list = [entry, ...(this.state.cDrafts || []).filter(d => d.id !== r.id)];
+      this.setState({ cSaving: false, cDraftId: r.id, cDrafts: list, ...(rev === (this.crRev || 0) ? { cDirty: false } : {}) });
+      if (manual) this.toast('Draft saved');
+      if (this.crResave) { this.crResave = false; return this.saveNow(false); }
+      return r.id;
+    }, () => { this.crSaving = null; this.setState({ cSaving: false }); if (manual) this.toast('Couldn’t save the draft. Try again.'); return null; });
+    return this.crSaving;
+  }
+  openDraft(d) {
+    if (this.state.cUp && this.state.cUp.phase === 'uploading') { this.toast('Wait for the upload to finish'); return; }
+    const pl = d.payload || {}, v = d.video;
+    clearInterval(this.crPollI);
+    this.setState({ ...this.blankForm(), cDrafts: this.state.cDrafts, cDraftId: d.id, cTitle: pl.title || '', cDesc: pl.description || '', cCredit: pl.original_link || '', cCreditName: pl.credit_name || '', cRights: !!pl.rights,
+      cFmt: RATIO_OF_FMT[pl.format] || '9 / 16', cFmtTouched: !!pl.format, cMarks: (pl.markers || []).map((m, k) => ({ id: 'm' + d.id + k, sec: m.t_ms / 1000, name: m.name })),
+      cVideo: v, cFile: (v && v.filename) || '', cSize: (v && v.sizeBytes) || 0, cDur: v && v.durationMs ? v.durationMs / 1000 : 0,
+      cUp: v && (v.status === 'waiting' || v.status === 'processing') ? { phase: 'processing', pct: 100 } : null,
+      cErr: v && v.status === 'errored' ? this.videoError(v.error) : '', cPlaying: false });
+    if (v && (v.status === 'waiting' || v.status === 'processing')) this.pollVideo(v.id);
+  }
+  videoError(code) { return code === 'too_long' ? LIMIT_MESSAGES.too_long : 'This video couldn’t be processed. Try another file.'; }
+  // Mux transcodes in the background; check until the video is ready.
+  pollVideo(id) {
+    clearInterval(this.crPollI);
+    const api = this.props.api; if (!api) return;
+    this.crPollI = setInterval(() => {
+      api.getVideo(id).then((v) => {
+        if (!v || !this.state.cVideo || this.state.cVideo.id !== id) return;
+        if (v.status === 'ready') { clearInterval(this.crPollI); this.setState({ cVideo: v, cUp: null, cDur: this.state.cDur || (v.durationMs || 0) / 1000 }); }
+        else if (v.status === 'errored') { clearInterval(this.crPollI); this.setState({ cVideo: v, cUp: { phase: 'error', pct: 0 }, cErr: this.videoError(v.error) }); }
+      }, () => {});
+    }, 4000);
+  }
   takeFile(f) {
     if (!f) return;
-    if (!/^video\//.test(f.type)) { this.setState({ cErr: 'That file is not a video. Use MP4, MOV or WebM.' }); return; }
-    if (f.size > 500 * 1024 * 1024) { this.setState({ cErr: 'That video is over 500 MB. Export a smaller version and try again.' }); return; }
+    if (!ACCEPTED_VIDEO_TYPES.includes(f.type)) { this.setState({ cErr: LIMIT_MESSAGES.wrong_type }); return; }
+    if (f.size > LIMITS.maxBytes) { this.setState({ cErr: LIMIT_MESSAGES.too_big }); return; }
+    if (this.crUp) { this.crUp.abort(); this.crUp = null; }
+    clearInterval(this.crPollI);
     let url = ''; try { url = URL.createObjectURL(f); } catch (e) {}
     const base = f.name.replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').trim();
-    this.cSet({ cUrl: url, cFile: f.name, cSize: f.size, cErr: '', cDrag: false, cMarks: this.state.cUrl ? [] : this.state.cMarks, cAdd: null, cPlaying: true, cTitle: this.state.cTitle || (base ? base[0].toUpperCase() + base.slice(1) : '') });
+    this.cSet({ cUrl: url, cFile: f.name, cSize: f.size, cErr: '', cDrag: false, cMarks: this.state.cUrl || this.state.cVideo ? [] : this.state.cMarks, cAdd: null, cPlaying: true, cTitle: this.state.cTitle || (base ? base[0].toUpperCase() + base.slice(1) : ''), cVideo: null, cUp: null });
+    const api = this.props.api;
+    if (!api || !this.signedIn()) return;
+    // Upload: our server checks the limits and returns a direct-upload URL; the file
+    // then goes to the video host in resumable chunks.
+    this.setState({ cUp: { phase: 'uploading', pct: 0 } });
+    api.requestUpload(f).then((r) => {
+      if (!r.ok) { this.setState({ cUp: null, cErr: uploadMessage(r.error) }); return; }
+      const video = { id: r.videoId, status: 'waiting', source: 'upload', playbackId: null, externalId: null, externalUrl: null, thumb: null, durationMs: null, width: null, height: null, filename: f.name, sizeBytes: f.size, error: null };
+      this.setState({ cVideo: video }); this.saveNow(false);
+      this.crUp = api.sendFile(r.uploadUrl, f, {
+        progress: (pct) => { if (!this.state.cUp || this.state.cUp.pct !== pct) this.setState({ cUp: { phase: 'uploading', pct } }); },
+        done: () => { this.crUp = null; this.setState({ cUp: { phase: 'processing', pct: 100 } }); this.pollVideo(r.videoId); },
+        error: (msg) => { this.crUp = null; this.setState({ cUp: { phase: 'error', pct: 0 }, cErr: msg }); },
+      });
+    }, () => this.setState({ cUp: null, cErr: uploadMessage('failed') }));
   }
+  // The preview's <video> or <iframe> mounted: wire a controller for the timeline.
+  crMount(el, kind) {
+    if (this.crCtl) { this.crCtl.destroy(); this.crCtl = null; }
+    if (!el) return;
+    const s = this.state, v = s.cVideo;
+    if (kind === 'embed' && v) this.crCtl = embedController(el, v.source);
+    else if (s.cUrl) this.crCtl = videoController(el, { kind: 'file', url: s.cUrl });
+    else if (v && v.playbackId) this.crCtl = videoController(el, { kind: 'hls', url: hlsUrl(v.playbackId) });
+  }
+  crLoop() { cancelAnimationFrame(this.crRaf); const mmss = fmtSecs; const step = () => { this.crRaf = requestAnimationFrame(step); const v = this.crCtl, b = this.crBarEl; if (!v || !b) return; const cd = v.duration(); if (cd && !this.state.cDur) this.setState({ cDur: cd }); const d = cd || this.state.cDur || 0, t = v.currentTime() || 0, x = d ? Math.min(1, t / d) : 0; if (this.crFillEl) this.crFillEl.style.transform = 'scaleX(' + x.toFixed(4) + ')'; if (this.crHeadEl) this.crHeadEl.style.transform = 'translateX(' + (x * b.clientWidth).toFixed(1) + 'px)'; if (this.crTimeEl) { const tx = mmss(t) + ' / ' + mmss(d); if (this.crTimeEl.textContent !== tx) this.crTimeEl.textContent = tx; } b.setAttribute('aria-valuenow', String(Math.round(t))); b.setAttribute('aria-valuetext', mmss(t)); if (this.state.cPlaying && v.paused() && d && t >= d - .05) this.setState({ cPlaying: false }); }; step(); }
   toast(msg) { clearTimeout(this.tsT); this.setState({ toast: msg, toastN: (this.state.toastN || 0) + 1 }); this.tsT = setTimeout(() => this.setState({ toast: '' }), 2600); }
   boardPick(s) {
     const list = s.boardList || [], saved = s.saved || {}, bo = s.boardOf || {}, open = !!s.bpOpen, q = (s.bq || '').trim(), ql = q.toLowerCase();
-    const cover = (b) => { const ids = Object.keys(saved).map(Number).filter(i => ED[i] && bo[i] === b).sort((x, y) => saved[y] - saved[x]); return { c1: ids[0] != null ? ED[ids[0]].bg : 'transparent', c2: ids[1] != null ? ED[ids[1]].bg : ids[0] != null ? ED[ids[0]].bg : 'transparent', n: ids.length }; };
+    const ED = this.ed, cover = (b) => { const ids = Object.keys(saved).map(Number).filter(i => ED[i] && bo[i] === b).sort((x, y) => saved[y] - saved[x]); return { c1: ids[0] != null ? ED[ids[0]].bg : 'transparent', c2: ids[1] != null ? ED[ids[1]].bg : ids[0] != null ? ED[ids[0]].bg : 'transparent', n: ids.length }; };
     const shown = list.filter(b => !ql || b.toLowerCase().includes(ql)), exact = list.some(b => b.toLowerCase() === ql), canCreate = !!q && !exact;
     const total = shown.length + (canCreate ? 1 : 0), act = Math.min(Math.max(0, s.bAct || 0), Math.max(0, total - 1));
     const choose = (b) => { this.cSet({ cBoard: b, bpOpen: false, bq: '' }); try { this.crBpBtn && this.crBpBtn.focus(); } catch (e) {} };
@@ -617,94 +641,174 @@ export class UvLogic extends DCLogic {
     };
   }
   createVals(s) {
-    const TECHS = Object.keys(NOTES), mmss = (t) => Math.floor(t / 60) + ':' + String(Math.floor(t % 60)).padStart(2, '0');
-    const parseT = (v) => { const m = String(v).match(/^(\d+):(\d{1,2})$/); return m ? +m[1] * 60 + +m[2] : (/^\d+$/.test(v) ? +v : NaN); };
-    const dur = s.cDur || 0, hasMedia = !!s.cUrl, title = s.cTitle || '', ok = hasMedia && title.trim().length > 0;
+    const mmss = fmtSecs;
+    const v = s.cVideo, dur = s.cDur || (v && v.durationMs ? v.durationMs / 1000 : 0), title = s.cTitle || '';
+    const hasMedia = !!(s.cUrl || v), up = s.cUp, uploading = !!(up && up.phase === 'uploading'), failed = !!(v && v.status === 'errored') || !!(up && up.phase === 'error');
+    const ready = hasMedia && !uploading && !failed, ok = ready && title.trim().length > 0 && !!s.cRights;
     const drafts = s.cDrafts || [], now = Date.now();
-    const ago = (t) => { const m = Math.round((now - t) / 60000); return m < 1 ? 'Saved just now' : m < 60 ? 'Saved ' + m + ' min ago' : 'Saved ' + Math.round(m / 60) + ' h ago'; };
+    const ago = (t) => { const m = Math.round((now - t) / 60000); return m < 1 ? 'Saved just now' : m < 60 ? 'Saved ' + m + ' min ago' : m < 1440 ? 'Saved ' + Math.round(m / 60) + ' h ago' : 'Saved ' + Math.round(m / 1440) + ' d ago'; };
     const mb = s.cSize ? (s.cSize / 1048576).toFixed(s.cSize > 104857600 ? 0 : 1) + ' MB' : '';
-    const snapshot = () => ({ id: s.cDraftId || 'd' + now, t: now, url: s.cUrl, file: s.cFile, size: s.cSize, dur: s.cDur, ratio: s.cRatio, fmt: s.cFmt, title: s.cTitle, desc: s.cDesc, board: s.cBoard, techs: s.cTechs, sw: s.cSw, credit: s.cCredit, marks: s.cMarks });
-    const q = (s.cTq || '').trim().toLowerCase();
+    const embed = v && (v.source === 'youtube' || v.source === 'vimeo') && !s.cUrl;
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const embedSrc = embed ? (v.source === 'youtube' ? youtubeEmbedUrl(v.externalId, origin) : vimeoEmbedUrl(v.externalId)) : '';
+    const processing = !s.cUrl && !embed && !!v && !v.playbackId && !failed;
+    const PUB_MSG = { rights_required: 'Confirm you can share this edit to publish.', video_required: 'Add a video to publish.', video_failed: 'This video couldn’t be processed. Try another file.', too_long: LIMIT_MESSAGES.too_long, invalid_title: 'Give it a title to publish.', invalid_link: 'The original link needs to start with https://', draft_not_found: 'That draft is gone. Save it again.', not_signed_in: 'Sign in again to publish.' };
     return {
       owner: (s.name ? s.name.trim() + '’s' : 'your') + ' profile', draftN: drafts.length ? String(drafts.length) : '', noDrafts: !drafts.length,
-      drafts: drafts.map(d => ({ key: d.id, title: d.title || 'Untitled draft', when: ago(d.t), url: d.url, hasUrl: !!d.url, cur: d.id === s.cDraftId ? 'true' : 'false',
-        open: () => this.setState({ cDraftId: d.id, cUrl: d.url, cFile: d.file, cSize: d.size, cDur: d.dur, cRatio: d.ratio, cFmt: d.fmt, cTitle: d.title, cDesc: d.desc, cBoard: d.board, cTechs: d.techs, cSw: d.sw, cCredit: d.credit, cMarks: d.marks, cErr: '', cDirty: false, cTried: false }) })),
-      fresh: () => this.setState(this.blankForm()),
-      status: s.cDirty ? 'Unsaved changes' : s.cDraftId ? 'Draft saved' : '',
-      saveDraft: () => { const d = snapshot(); const list = [d, ...drafts.filter(x => x.id !== d.id)]; this.setState({ cDrafts: list, cDraftId: d.id, cDirty: false }); this.toast('Draft saved'); },
-      blocked: ok ? 'false' : 'true',
-      hint: ok ? 'Ready when you are. Markers become the breakdown on your edit’s page.' : !hasMedia ? 'Add a video and a title to publish.' : 'Give it a title to publish.',
+      drafts: drafts.map(d => { const thumb = d.video && d.video.thumb, url = d.id === s.cDraftId ? s.cUrl : ''; return { key: d.id, title: (d.payload && d.payload.title) || 'Untitled draft', when: ago(Date.parse(d.updatedAt)), thumb: thumb || '', hasThumb: !!thumb, url, hasUrl: !!url && !thumb, cur: d.id === s.cDraftId ? 'true' : 'false', open: () => this.openDraft(d) }; }),
+      fresh: () => { if (uploading) { this.toast('Wait for the upload to finish'); return; } clearInterval(this.crPollI); this.setState({ ...this.blankForm(), cDrafts: drafts }); },
+      status: s.cSaving ? 'Saving…' : s.cDirty ? 'Unsaved changes' : s.cDraftId ? 'Draft saved' : '',
+      saveDraft: () => this.saveNow(true),
+      blocked: ok && !s.cPublishing ? 'false' : 'true',
+      hint: !hasMedia ? 'Add a video and a title to publish.' : uploading ? 'Publishing opens when the upload finishes.' : failed ? 'Replace the video to publish.' : !title.trim() ? 'Give it a title to publish.' : !s.cRights ? 'Confirm you can share this edit to publish.' : 'Ready when you are. Markers become the breakdown on your edit’s page.',
       publish: () => {
-        if (!ok) { this.setState({ cTried: true }); return; }
-        const techs = s.cMarks.length ? [...new Set(s.cMarks.map(m => m.name.trim()).filter(Boolean))] : [];
-        const HUE = ['#3A2F5C', '#20444A', '#5A2A2A', '#2F3D5C', '#4A3A20'], h = HUE[ED.length % 5];
-        ED.push({ t: title.trim(), by: '@' + ((s.name || 'you').trim().toLowerCase().replace(/[^a-z0-9]+/g, '.') || 'you'), av: false, tech: techs.length ? techs.slice(0, 3) : ['Edit'], sw: ['Premiere Pro'], marks: s.cMarks, dur: dur ? mmss(dur) : '0:15', r: s.cFmt, bg: 'radial-gradient(70% 60% at 30% 30%,' + h + ',transparent 70%),#0E0E10', txt: title.trim().split(' ').slice(0, 2).join('\n').toUpperCase(), tf: "'Inter Tight',sans-serif", ts: 34, tw: 700, tc: '#F2F0EB', mine: true });
-        TAGS.push({ cat: [], fmt: [s.cFmt === '9 / 16' ? 'Reels' : 'Horizontal Videos'], tq: techs, seq: [] });
-        const left = drafts.filter(x => x.id !== s.cDraftId);
-        this.setState({ ...this.blankForm(), cDrafts: left }); this.search(''); this.toast('Published “' + title.trim() + '”');
+        if (!ok || s.cPublishing) { this.setState({ cTried: true }); return; }
+        const api = this.props.api; if (!api) return;
+        this.setState({ cPublishing: true, cErr: '' });
+        const t = title.trim();
+        this.saveNow(false).then((id) => {
+          const draftId = id || this.state.cDraftId;
+          if (!draftId) { this.setState({ cPublishing: false, cErr: 'Couldn’t save the draft. Try again.' }); return null; }
+          return api.publishDraft({ draftId, rights: true, credit: (this.state.cCreditName || '').trim() || undefined }).then((r) => {
+            if (!r.ok) { this.setState({ cPublishing: false, cErr: PUB_MSG[r.error] || 'Couldn’t publish. Try again.' }); return; }
+            const done = (d) => {
+              if (d && !this.ed.some(x => x.publicId === d.publicId)) { this.details[d.publicId] = d; this.ed.push(d); }
+              clearInterval(this.crPollI);
+              this.setState({ ...this.blankForm(), cDrafts: (this.state.cDrafts || []).filter(x => x.id !== draftId) });
+              this.search('');
+              this.toast(r.status === 'published' ? 'Published “' + t + '”' : 'Published. “' + t + '” appears once processing finishes');
+            };
+            api.fetchEdit(r.publicId).then(done, () => done(null));
+          });
+        }).catch(() => this.setState({ cPublishing: false, cErr: 'Couldn’t publish. Try again.' }));
       },
-      noMedia: !hasMedia, hasMedia, url: s.cUrl, fileName: s.cFile || 'Imported video', fileInfo: [mb, dur ? mmss(dur) : ''].filter(Boolean).join(', '),
+      noMedia: !hasMedia, hasMedia, url: s.cUrl || undefined, srcKey: s.cUrl || (v && (v.playbackId || v.externalId)) || 'none', embedSrc, processing, isVideo: hasMedia && !embed && !processing,
+      fileName: s.cFile || (v && v.source === 'youtube' ? 'YouTube link' : v && v.source === 'vimeo' ? 'Vimeo link' : 'Imported video'),
+      fileInfo: uploading ? 'Uploading ' + up.pct + '%' : up && up.phase === 'processing' ? 'Processing…' : [mb, dur ? mmss(dur) : ''].filter(Boolean).join(', '),
       ratioCss: s.cRatio || s.cFmt, dropCls: s.cDrag ? 'over' : '', dropTitle: s.cDrag ? 'Drop it' : 'Drop your edit here',
       fileErr: !!s.cErr, errText: s.cErr,
       dragOver: (ev) => { ev.preventDefault(); if (!this.state.cDrag) this.setState({ cDrag: true }); },
       dragLeave: () => this.setState({ cDrag: false }),
       drop: (ev) => { ev.preventDefault(); this.setState({ cDrag: false }); this.takeFile(ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0]); },
       pick: (ev) => { this.takeFile(ev.target.files && ev.target.files[0]); try { ev.target.value = ''; } catch (e) {} },
-      remove: () => this.cSet({ cUrl: '', cFile: '', cSize: 0, cDur: 0, cRatio: '' }),
-      vidRef: this.crVidCb || (this.crVidCb = (el) => { this.crVid = el; }),
-      meta: (ev) => { const v = ev.currentTarget, w = v.videoWidth, hh = v.videoHeight; const r = w && hh ? w + ' / ' + hh : ''; const fmt = !w ? this.state.cFmt : w / hh > 1.2 ? '16 / 9' : w / hh < .85 ? '9 / 16' : '1 / 1'; this.setState({ cDur: v.duration || 0, cRatio: r, cFmt: fmt }); },
+      remove: () => { if (this.crUp) { this.crUp.abort(); this.crUp = null; } clearInterval(this.crPollI); this.cSet({ cUrl: '', cFile: '', cSize: 0, cDur: 0, cRatio: '', cVideo: null, cUp: null, cErr: '' }); },
+      vidRef: this.crVidCb || (this.crVidCb = (el) => this.crMount(el, 'video')),
+      embedRef: this.crEmbCb || (this.crEmbCb = (el) => this.crMount(el, 'embed')),
+      meta: (ev) => { const el = ev.currentTarget, w = el.videoWidth, hh = el.videoHeight; const r = w && hh ? w + ' / ' + hh : ''; const fmt = this.state.cFmtTouched || !w ? this.state.cFmt : w / hh > 1.2 ? '16 / 9' : w / hh < .85 ? '9 / 16' : '1 / 1'; this.setState({ cDur: el.duration || this.state.cDur || 0, cRatio: r, cFmt: fmt }); },
       urlDraft: s.cUrlDraft || '', onUrl: (ev) => this.setState({ cUrlDraft: ev.target.value }),
-      importUrl: (ev) => { ev.preventDefault(); const v = (this.state.cUrlDraft || '').trim(); if (!/^https?:\/\/\S+\.\S+/.test(v)) { this.setState({ cErr: 'Paste a full link, starting with https://' }); return; } this.setState({ cErr: 'Link import needs the uvusta backend. Upload the file for now.' }); },
+      importUrl: (ev) => {
+        ev.preventDefault();
+        const url = (this.state.cUrlDraft || '').trim();
+        if (!/^https?:\/\/\S+\.\S+/.test(url)) { this.setState({ cErr: 'Paste a full link, starting with https://' }); return; }
+        const api = this.props.api; if (!api || this.state.cImporting) return;
+        this.setState({ cImporting: true, cErr: '' });
+        api.importLink(url).then((r) => {
+          if (!r.ok) { this.setState({ cImporting: false, cErr: uploadMessage(r.error) }); return; }
+          const st = this.state, i = r.info;
+          this.cSet({ cImporting: false, cUrl: '', cFile: '', cSize: 0, cErr: '', cUrlDraft: '', cMarks: [], cDur: i.durationMs ? i.durationMs / 1000 : 0, cRatio: '',
+            cFmt: st.cFmtTouched ? st.cFmt : r.vertical ? '9 / 16' : '16 / 9', cTitle: st.cTitle || i.title, cCredit: st.cCredit || r.url, cCreditName: st.cCreditName || i.authorName || '',
+            cVideo: { id: r.videoId, status: 'ready', source: r.source, playbackId: null, externalId: r.externalId, externalUrl: r.url, thumb: i.thumbnailUrl, durationMs: i.durationMs, width: i.width, height: i.height, filename: null, sizeBytes: null, error: null } });
+          this.saveNow(false);
+        }, () => this.setState({ cImporting: false, cErr: uploadMessage('failed') }));
+      },
       markN: s.cMarks.length ? (s.cMarks.length === 1 ? '1 marker' : s.cMarks.length + ' markers') : '',
       durN: Math.round(dur), adding: !!s.cAdd, addAt: s.cAdd && dur ? Math.min(100, s.cAdd.sec / dur * 100).toFixed(2) + '%' : '0%', addTime: s.cAdd ? mmss(s.cAdd.sec) : '', ...(() => { const x = s.cAdd && dur ? s.cAdd.sec / dur : .5; return x < .25 ? { popML: '-24px', popArrow: '24px' } : x > .75 ? { popML: '-256px', popArrow: '256px' } : { popML: '-140px', popArrow: '140px' }; })(), addText: s.cAddText || '', addBlocked: (s.cAddText || '').trim() ? 'false' : 'true',
       playLabel: s.cPlaying ? 'Pause' : 'Play', playD: s.cPlaying ? 'M5.5 3.5h3v13h-3zM11.5 3.5h3v13h-3z' : 'M6.5 3.5v13l10.5-6.5z',
-      playToggle: () => { const v = this.crVid; if (!v) return; if (v.paused) { v.play && v.play().catch(() => {}); this.setState({ cPlaying: true, cAdd: null }); } else { v.pause(); this.setState({ cPlaying: false }); } },
+      playToggle: () => { const c = this.crCtl; if (!c) return; if (c.paused()) { c.play(); this.setState({ cPlaying: true, cAdd: null }); } else { c.pause(); this.setState({ cPlaying: false }); } },
       timeRef: this.crTimeCb || (this.crTimeCb = (el) => { this.crTimeEl = el; }), fillRef: this.crFillCb || (this.crFillCb = (el) => { this.crFillEl = el; }), headRef: this.crHeadCb || (this.crHeadCb = (el) => { this.crHeadEl = el; }), ghostRef: this.crGhostCb || (this.crGhostCb = (el) => { this.crGhostEl = el; }),
       barRef: this.crBarCb || (this.crBarCb = (el) => { this.crBarEl = el; if (el) this.crLoop(); else cancelAnimationFrame(this.crRaf); }),
       addRef: this.crAddCb || (this.crAddCb = (el) => { if (el) try { el.focus({ preventScroll: true }); } catch (e) {} }),
       barMove: (ev) => { const g = this.crGhostEl, b = this.crBarEl; if (!g || !b || !dur) return; const r = b.getBoundingClientRect(), x = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)); g.style.opacity = this.state.cAdd ? '0' : '1'; g.style.transform = 'translateX(' + (x * r.width).toFixed(1) + 'px)'; g.firstChild.textContent = mmss(x * dur); },
       barLeave: () => { if (this.crGhostEl) this.crGhostEl.style.opacity = '0'; },
-      barClick: (ev) => { if (ev.target.closest && (ev.target.closest('.cr-pin') || ev.target.closest('.cr-pop'))) return; const b = this.crBarEl, v = this.crVid; if (!b || !dur) return; const r = b.getBoundingClientRect(), x = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)), sec = Math.round(x * dur * 10) / 10; if (v) { v.pause(); try { v.currentTime = sec; } catch (e) {} } this.setState({ cPlaying: false, cAdd: { sec }, cAddText: '' }); },
-      barKey: (ev) => { const v = this.crVid; if (!v || ev.target !== ev.currentTarget) return; if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') { ev.preventDefault(); v.currentTime = Math.max(0, Math.min(dur, v.currentTime + (ev.key === 'ArrowRight' ? 1 : -1))); } else if (ev.key === 'm' || ev.key === 'M' || ev.key === 'Enter') { ev.preventDefault(); v.pause(); this.setState({ cPlaying: false, cAdd: { sec: Math.round(v.currentTime * 10) / 10 }, cAddText: '' }); } else if (ev.key === ' ') { ev.preventDefault(); if (v.paused) { v.play && v.play().catch(() => {}); this.setState({ cPlaying: true }); } else { v.pause(); this.setState({ cPlaying: false }); } } },
+      barClick: (ev) => { if (ev.target.closest && (ev.target.closest('.cr-pin') || ev.target.closest('.cr-pop'))) return; const b = this.crBarEl, c = this.crCtl; if (!b || !dur) return; const r = b.getBoundingClientRect(), x = Math.max(0, Math.min(1, (ev.clientX - r.left) / r.width)), sec = Math.round(x * dur * 10) / 10; if (c) { c.pause(); c.seek(sec); } this.setState({ cPlaying: false, cAdd: { sec }, cAddText: '' }); },
+      barKey: (ev) => { const c = this.crCtl; if (!c || ev.target !== ev.currentTarget) return; if (ev.key === 'ArrowRight' || ev.key === 'ArrowLeft') { ev.preventDefault(); c.seek(Math.max(0, Math.min(dur, c.currentTime() + (ev.key === 'ArrowRight' ? 1 : -1)))); } else if (ev.key === 'm' || ev.key === 'M' || ev.key === 'Enter') { ev.preventDefault(); c.pause(); this.setState({ cPlaying: false, cAdd: { sec: Math.round(c.currentTime() * 10) / 10 }, cAddText: '' }); } else if (ev.key === ' ') { ev.preventDefault(); if (c.paused()) { c.play(); this.setState({ cPlaying: true }); } else { c.pause(); this.setState({ cPlaying: false }); } } },
       stop: (ev) => ev.stopPropagation(),
       onAddText: (ev) => this.setState({ cAddText: ev.target.value }),
       addKey: (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); this.setState({ cAdd: null }); try { this.crBarEl.focus(); } catch (e) {} } },
       addCancel: (ev) => { ev.stopPropagation(); this.setState({ cAdd: null }); },
-      addSave: (ev) => { ev.preventDefault(); ev.stopPropagation(); const name = (this.state.cAddText || '').trim(), a = this.state.cAdd; if (!name || !a) return; const list = [...this.state.cMarks.filter(m => Math.abs(m.sec - a.sec) > .05), { id: 'm' + Date.now(), sec: a.sec, name }].sort((x, y) => x.sec - y.sec); this.cSet({ cMarks: list, cAdd: null, cAddText: '', cLastMark: list.find(m => m.sec === a.sec).id }); try { this.crBarEl.focus({ preventScroll: true }); } catch (e) {} },
+      addSave: (ev) => { ev.preventDefault(); ev.stopPropagation(); const name = (this.state.cAddText || '').trim(), a = this.state.cAdd; if (!name || !a) return;
+        const others = this.state.cMarks.filter(m => Math.abs(m.sec - a.sec) > .05), prob = markerProblem({ t_ms: Math.round(a.sec * 1000), name }, dur ? Math.round(dur * 1000) : null, others.length);
+        if (prob) { this.toast(prob === 'too_many' ? 'An edit can have up to ' + LIMITS.maxMarkers + ' markers' : prob === 'out_of_range' ? 'That point is past the end of the video' : 'Name the transition'); return; }
+        const list = [...others, { id: 'm' + Date.now(), sec: a.sec, name }].sort((x, y) => x.sec - y.sec); this.cSet({ cMarks: list, cAdd: null, cAddText: '', cLastMark: list.find(m => m.sec === a.sec).id }); try { this.crBarEl.focus({ preventScroll: true }); } catch (e) {} },
       marks: s.cMarks.map((m, k) => ({ key: m.id, n: k + 1, time: mmss(m.sec), name: m.name, short: m.name.length > 18 ? m.name.slice(0, 17) + '…' : m.name, aria: (m.name || 'Untitled transition') + ' at ' + mmss(m.sec), at: dur ? Math.min(100, m.sec / dur * 100).toFixed(2) + '%' : '0%',
         pinCls: m.id === s.cLastMark ? 'new' : '', rowCls: m.id === s.cLastMark ? 'new' : '',
-        seek: () => { const v = this.crVid; if (v) { v.pause(); try { v.currentTime = m.sec; } catch (e) {} this.setState({ cPlaying: false }); } },
-        pin: (ev) => { ev.stopPropagation(); const v = this.crVid; if (v) { v.pause(); try { v.currentTime = m.sec; } catch (e) {} } this.setState({ cPlaying: false, cAdd: null, cLastMark: m.id }); },
-        onName: (ev) => { const v = ev.target.value; this.cSet({ cMarks: this.state.cMarks.map(x => x.id === m.id ? { ...x, name: v } : x) }); },
+        seek: () => { const c = this.crCtl; if (c) { c.pause(); c.seek(m.sec); this.setState({ cPlaying: false }); } },
+        pin: (ev) => { ev.stopPropagation(); const c = this.crCtl; if (c) { c.pause(); c.seek(m.sec); } this.setState({ cPlaying: false, cAdd: null, cLastMark: m.id }); },
+        onName: (ev) => { const val = ev.target.value; this.cSet({ cMarks: this.state.cMarks.map(x => x.id === m.id ? { ...x, name: val } : x) }); },
         del: () => this.cSet({ cMarks: this.state.cMarks.filter(x => x.id !== m.id) }) })),
       noSubmit: (ev) => ev.preventDefault(),
       title, titleBad: s.cTried && !title.trim() ? 'true' : 'false', titleCls: s.cTried && !title.trim() ? 'bad' : '', onTitle: (ev) => this.cSet({ cTitle: ev.target.value }),
       desc: s.cDesc, onDesc: (ev) => this.cSet({ cDesc: ev.target.value }),
       ...this.boardPick(s),
-      formats: [['9 / 16', 'Vertical'], ['16 / 9', 'Wide'], ['1 / 1', 'Square']].map(([v, label]) => ({ key: v, label, on: s.cFmt === v ? 'true' : 'false', go: () => this.cSet({ cFmt: v }) })),
+      formats: [['9 / 16', 'Vertical'], ['16 / 9', 'Wide'], ['1 / 1', 'Square']].map(([val, label]) => ({ key: val, label, on: s.cFmt === val ? 'true' : 'false', go: () => this.cSet({ cFmt: val, cFmtTouched: true }) })),
       credit: s.cCredit, onCredit: (ev) => this.cSet({ cCredit: ev.target.value }),
+      creditName: s.cCreditName || '', onCreditName: (ev) => this.cSet({ cCreditName: ev.target.value }),
+      rights: !!s.cRights, rightsBad: s.cTried && !s.cRights ? 'bad' : '', onRights: (ev) => this.cSet({ cRights: !!ev.target.checked }),
     };
   }
-  stopPlay() { clearInterval(this.pI); this.pI = null; }
+  stopPlay() { clearInterval(this.pI); this.pI = null; if (this.dtCtl) this.dtCtl.pause(); }
+  // The edit page player. Real edits play through a MediaController (HLS or embed);
+  // the prototype's sample edits keep their simulated playback.
+  dtSecs() { const e = this.ed[this.state.cur]; const d = this.dtCtl && this.dtCtl.duration(); return d || (e && e.durMs ? e.durMs / 1000 : 0); }
+  dtTrack() {
+    clearInterval(this.pI);
+    this.pI = setInterval(() => {
+      const c = this.dtCtl, d = this.dtSecs(); if (!c || !d) return;
+      const pos = Math.min(100, c.currentTime() / d * 100), playing = !c.paused();
+      if (Math.abs(pos - (this.state.pos || 0)) > .05 || playing !== !!this.state.playing) this.setState({ pos, playing, ...(playing ? { selStep: null } : {}) });
+    }, 100);
+  }
+  dtSeek(pct) {
+    const p = Math.max(0, Math.min(100, pct)); this.dtPending = p;
+    if (this.dtCtl) this.dtCtl.seek(p / 100 * this.dtSecs());
+    return p;
+  }
   setPlay(on) {
+    const e = this.ed[this.state.cur]; if (!e) return;
+    const m = e.media || { kind: 'demo' };
+    if (m.kind === 'none') { this.toast(e.status === 'failed' ? 'This video couldn’t be processed' : 'Still processing. Try again in a minute.'); return; }
+    if (m.kind !== 'demo') {
+      if (!on) { if (this.dtCtl) this.dtCtl.pause(); this.setState({ playing: false }); return; }
+      this.setState({ playing: true, started: true, selStep: null });
+      if (this.dtCtl) { if ((this.state.pos || 0) >= 99.5) this.dtSeek(0); this.dtCtl.play(); }
+      this.dtTrack();
+      return;
+    }
     this.stopPlay();
     if (!on) { this.setState({ playing: false }); return; }
-    const e = ED[this.state.cur], secs = parseInt(e.dur.split(':')[0]) * 60 + parseInt(e.dur.split(':')[1]);
+    const secs = (e.durMs || 15000) / 1000;
     this.setState({ playing: true, started: true, selStep: null, pos: (this.state.pos || 0) >= 100 ? 0 : (this.state.pos || 0) });
     this.pI = setInterval(() => { const p = (this.state.pos || 0) + 100 * .2 / secs; if (p >= 100) { this.stopPlay(); this.setState({ pos: 100, playing: false }); } else this.setState({ pos: p }); }, 200);
+  }
+  // <video> / <iframe> on the edit page mounts: wire its controller.
+  dtMount(el, kind) {
+    if (this.dtCtl) { this.dtCtl.destroy(); this.dtCtl = null; }
+    clearInterval(this.pI); this.pI = null;
+    if (!el) return;
+    const e = this.ed[this.state.cur]; if (!e) return;
+    const m = e.media;
+    this.dtCtl = kind === 'video' ? videoController(el, { kind: 'hls', url: hlsUrl(m.playbackId) }) : embedController(el, m.kind);
+    this.dtCtl.setMuted(!!this.state.muted);
+    if (kind === 'video' && (this.state.pos || 0) > 0) this.dtSeek(this.state.pos);
+    if (kind === 'embed') { const p = this.state.pos || 0; setTimeout(() => { if (this.dtCtl && p > 0) this.dtSeek(p); }, 1200); }
+    if (this.state.playing) { this.dtCtl.play(); this.dtTrack(); }
   }
   toggleSave(i) { if (!this.requireAuth('save')) return; const saved = { ...this.state.saved }; if (saved[i]) delete saved[i]; else saved[i] = Date.now(); this.setState({ saved }); }
   detailVals(s, e, dsecs, steps0) {
     const pos = s.pos || 0, ft = (t) => String(Math.floor(t / 60)).padStart(2, '0') + ':' + String(Math.round(t) % 60).padStart(2, '0'), ft1 = (t) => Math.floor(t / 60) + ':' + String(Math.round(t) % 60).padStart(2, '0');
     let act = -1; steps0.forEach((st, k) => { if (pos >= parseFloat(st.at) - .01) act = k; });
     if (s.selStep != null && s.selStep > act && !s.playing) act = s.selStep;
-    const base = this.list(), order = base.length ? base.map(o => o.i) : ED.map((x, i) => i), ix = Math.max(0, order.indexOf(s.cur)), n = order.length;
+    const ED = this.ed, base = this.list(), order = base.length ? base.map(o => o.i) : ED.map((x, i) => i), ix = Math.max(0, order.indexOf(s.cur)), n = order.length;
     const go = (i) => { this.open(i); };
     const fol = !!(s.follow || {})[e.by], lk = !!(s.liked || {})[s.cur], open = s.whyOpen || {};
-    const rel = ED.map((x, i) => ({ x, i, sc: x.tech.filter(t => e.tech.includes(t)).length })).filter(o => o.i !== s.cur).sort((a, b) => b.sc - a.sc || a.i - b.i).slice(0, 6);
+    const rel = this.all().map(({ e: x, i }) => ({ x, i, sc: x.tech.filter(t => e.tech.includes(t)).length })).filter(o => o.i !== s.cur && o.x.status === 'published').sort((a, b) => b.sc - a.sc || a.i - b.i).slice(0, 6);
     const HUE = ['#3A2F5C', '#20444A', '#5A2A2A', '#2F3D5C', '#4A3A20'];
-    const seekTo = (k) => { const at = parseFloat(steps0[k].at); this.setState({ pos: at, selStep: k }); };
-    const name = e.by.replace(/^@/, '').split(/[._]/).map(w => w ? w[0].toUpperCase() + w.slice(1) : '').join(' ');
+    const seekTo = (k) => { const at = this.dtSeek(parseFloat(steps0[k].at)); this.setState({ pos: at, selStep: k }); };
+    const name = e.byName || e.by.replace(/^@/, '');
+    const m = e.media || { kind: 'demo' }, live = m.kind === 'hls' || m.kind === 'youtube' || m.kind === 'vimeo';
+    const origin = typeof window !== 'undefined' ? window.location.origin : '';
+    const embedSrc = !s.started ? '' : m.kind === 'youtube' ? youtubeEmbedUrl(m.id, origin) + '&autoplay=1' + (s.muted ? '&mute=1' : '') : m.kind === 'vimeo' ? vimeoEmbedUrl(m.id) + '&autoplay=1' + (s.muted ? '&muted=1' : '') : '';
+    const uniq = [...new Set(steps0.map(st => st.label.toLowerCase()))].length;
     return {
       crumb: s.facet ? s.facet.g + ' / ' + s.facet.v : s.q ? 'Results for “' + s.q + '”' : 'Showcase', pos: String(ix + 1).padStart(2, '0') + ' / ' + String(n).padStart(2, '0'),
       prev: () => go(order[(ix - 1 + n) % n]), next: () => go(order[(ix + 1) % n]),
@@ -712,27 +816,30 @@ export class UvLogic extends DCLogic {
       toggle: () => this.setPlay(!this.state.playing), playing: !!s.playing, ctrlCls: s.started ? 'on' : 'pre', playLabel: s.playing ? 'Pause' : 'Play',
       playD: s.playing ? 'M5.5 3.5h3v13h-3zM11.5 3.5h3v13h-3z' : 'M6.5 3.5v13l10.5-6.5z', ovOp: s.playing ? 0 : 1, ovSc: s.playing ? .92 : 1,
       now: ft1(dsecs * pos / 100), dur: e.dur, pct: pos.toFixed(2) + '%', frac: (pos / 100).toFixed(4), posN: Math.round(pos),
-      seek: (ev) => { if (ev.target.closest && ev.target.closest('.dt-mark')) return; const r = ev.currentTarget.getBoundingClientRect(); this.setState({ pos: Math.max(0, Math.min(100, (ev.clientX - r.left) / r.width * 100)), selStep: null }); },
-      seekKey: (ev) => { const d = ev.key === 'ArrowRight' ? 5 : ev.key === 'ArrowLeft' ? -5 : 0; if (ev.key === ' ') { ev.preventDefault(); this.setPlay(!this.state.playing); } if (d) { ev.preventDefault(); this.setState({ pos: Math.max(0, Math.min(100, (this.state.pos || 0) + d)), selStep: null }); } },
-      mute: () => this.setState({ muted: !this.state.muted }), bdOpen: !!s.bdOpen, bdOpenA: s.bdOpen ? 'true' : 'false', nSteps: String(steps0.length), bdToggle: (ev) => { ev && ev.stopPropagation && ev.stopPropagation(); this.setState({ bdOpen: !this.state.bdOpen }); }, bdKey: (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); this.setState({ bdOpen: false }); } }, muteLabel: s.muted ? 'Unmute' : 'Mute',
+      seek: (ev) => { if (ev.target.closest && ev.target.closest('.dt-mark')) return; const r = ev.currentTarget.getBoundingClientRect(); this.setState({ pos: this.dtSeek((ev.clientX - r.left) / r.width * 100), selStep: null }); },
+      seekKey: (ev) => { const d = ev.key === 'ArrowRight' ? 5 : ev.key === 'ArrowLeft' ? -5 : 0; if (ev.key === ' ') { ev.preventDefault(); this.setPlay(!this.state.playing); } if (d) { ev.preventDefault(); this.setState({ pos: this.dtSeek((this.state.pos || 0) + d), selStep: null }); } },
+      mute: () => { const muted = !this.state.muted; if (this.dtCtl) this.dtCtl.setMuted(muted); this.setState({ muted }); },
+      hls: m.kind === 'hls', embedSrc, mediaOp: s.started ? 1 : 0, muted: !!s.muted,
+      vidRef: this.dtVidCb || (this.dtVidCb = (el) => this.dtMount(el, 'video')),
+      embedRef: this.dtEmbCb || (this.dtEmbCb = (el) => this.dtMount(el, 'embed')),
+      avatar: e.byAvatar || '', live, bdOpen: !!s.bdOpen, bdOpenA: s.bdOpen ? 'true' : 'false', nSteps: String(steps0.length), bdToggle: (ev) => { ev && ev.stopPropagation && ev.stopPropagation(); this.setState({ bdOpen: !this.state.bdOpen }); }, bdKey: (ev) => { if (ev.key === 'Escape') { ev.stopPropagation(); this.setState({ bdOpen: false }); } }, muteLabel: s.muted ? 'Unmute' : 'Mute',
       volD: s.muted ? 'M4 9v6h4l5 4V5L8 9zM17 9.5l5 5M22 9.5l-5 5' : 'M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12',
       steps: steps0.map((st, k) => { const w = WHY[st.label] || WHY._, op = !!open[k];
         return { ...st, key: 'step' + k, nn: String(k + 1).padStart(2, '0'), time: ft(Math.round(dsecs * parseFloat(st.at) / 100)), cur: k === act ? 'step' : 'false',
           mCls: k === act ? 'on' : k < act ? 'past' : '', prog: k === act ? Math.max(.04, Math.min(1, (pos - parseFloat(st.at)) / ((k < steps0.length - 1 ? parseFloat(steps0[k + 1].at) : 100) - parseFloat(st.at)))).toFixed(3) : '0', iCls: (k === act ? 'on' : '') + (op ? ' open' : ''), open: op ? 'true' : 'false',
-          what: st.note || w[0], whyT: w[1], use: w[2],
+          what: st.note || w[0], whyT: st.why || w[1], use: st.use || w[2],
           mark: (ev) => { ev.stopPropagation(); seekTo(k); },
           go: () => seekTo(k),
-          why: () => { const o = { ...(this.state.whyOpen || {}) }; if (o[k]) delete o[k]; else o[k] = true; this.setState({ whyOpen: o, selStep: k, pos: parseFloat(st.at) }); } }; }),
+          why: () => { const o = { ...(this.state.whyOpen || {}) }; if (o[k]) delete o[k]; else o[k] = true; this.setState({ whyOpen: o, selStep: k, pos: this.dtSeek(parseFloat(st.at)) }); } }; }),
       tech: e.tech.map(label => ({ key: label, label })), name,
       avBg: 'linear-gradient(140deg,' + HUE[s.cur % 5] + ',#17171A)',
       follow: () => { if (!this.requireAuth('follow')) return; const f = { ...(this.state.follow || {}) }; if (f[e.by]) delete f[e.by]; else f[e.by] = true; this.setState({ follow: f }); },
       following: fol, followLabel: fol ? 'Following' : 'Follow', fCls: fol ? 'dt-following' : 'dt-follow',
-      ar: e.r.replace(/ /g, ''), bdCount: String(steps0.length).padStart(2, '0') + ' techniques', nTech: steps0.length + ' techniques',
+      ar: e.r.replace(/ /g, ''), bdCount: String(steps0.length).padStart(2, '0') + ' techniques', nTech: steps0.length + ' techniques', nUniq: String(uniq),
       liked: lk, likeLabel: lk ? 'Liked' : 'Like', likeFill: lk ? 'currentColor' : 'none',
       like: () => { if (!this.requireAuth('like')) return; const l = { ...(this.state.liked || {}) }; if (l[s.cur]) delete l[s.cur]; else l[s.cur] = true; this.setState({ liked: l }); },
       shareLabel: s.copied ? 'Link copied' : 'Copy link', shareD: s.copied ? 'M5 12.5l4.5 4.5L19 7.5' : 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1',
-      share: () => { try { navigator.clipboard && navigator.clipboard.writeText(location.href); } catch (er) {} clearTimeout(this.cpT); this.setState({ copied: true }); this.cpT = setTimeout(() => this.setState({ copied: false }), 1600); },
-      swList: e.sw.map(w => ({ key: w, label: w })), swNote: (e.sw.length > 1 ? 'Cut in ' + e.sw[0] + ', finished in ' + e.sw[e.sw.length - 1] + '.' : 'Cut and finished in one app.'),
+      share: () => { try { navigator.clipboard && navigator.clipboard.writeText(location.origin + '/e/' + e.publicId); } catch (er) {} clearTimeout(this.cpT); this.setState({ copied: true }); this.cpT = setTimeout(() => this.setState({ copied: false }), 1600); },
       relWhy: e.tech[0] ? e.tech[0] + ' and related cuts' : '', 
       rel: rel.map(({ x, i }) => { const pp = this.poster(x);
         return { key: 'rel' + i, ...pp, title: x.t, by: x.by, dur: x.dur, aria: x.t + ', by ' + x.by, ratio: x.r, tags: x.tech.join(' · '),
@@ -744,16 +851,21 @@ export class UvLogic extends DCLogic {
   }
   renderVals() {
     const s = this.state, base = this.list(), items = [];
-    if (base.length) for (let p = 0; p < s.pages; p++) { const run = p % 2 ? [...base].reverse() : base; run.slice(0, PER).forEach(({ e, i }, k) => {
+    const now = Date.now();
+    if (base.length) for (let p = 0; p < s.pages; p++) { base.slice(p * PER, (p + 1) * PER).forEach(({ e, i }, k) => {
       const sv = !!s.saved[i];
-      items.push({ key: p + '-' + i, ...this.poster(e), title: e.t, by: e.by, dur: e.dur, secs: (parseInt(e.dur.split(':')[0]) * 60 + parseInt(e.dur.split(':')[1])) + 's',
+      items.push({ key: p + '-' + i, ...this.poster(e), fmt: e.fmt, when: timeTag(e, now), title: e.t, by: e.by, dur: e.dur, secs: Math.round((e.durMs || 0) / 1000) + 's',
         aria: e.t + ', by ' + e.by + ', ' + e.dur, tech: e.tech.map(label => ({ label })), dl: (k % 8 * .05).toFixed(2) + 's',
         streaks: !!e.streak, streak: e.streak || 'transparent', ring: !!e.ring, ringC: e.ring || 'transparent', ui: !!e.ui, grid: !!e.grid,
         saved: sv, saveLabel: sv ? 'Saved' : 'Save', saveBg: sv ? 'var(--u-bg)' : 'var(--u-tx)', saveC: sv ? 'var(--u-tx)' : 'var(--u-bg)', liked: !!(s.liked || {})[i], likeLabel: (s.liked || {})[i] ? 'Liked' : 'Like', likeFill: (s.liked || {})[i] ? '#FFFFFF' : 'none', like: (ev) => { ev.stopPropagation(); if (!this.requireAuth('like')) return; const l = { ...(this.state.liked || {}) }; if (l[i]) delete l[i]; else l[i] = true; this.setState({ liked: l }); },
         open: (ev) => { ev.preventDefault(); this.open(i); }, save: (ev) => { ev.stopPropagation(); this.toggleSave(i); } }); }); }
-    const e = ED[s.cur], dsv = !!s.saved[s.cur], ats = ['18%', '47%', '74%'];
-    const dsecs = parseInt(e.dur.split(':')[0]) * 60 + parseInt(e.dur.split(':')[1]);
-    const steps = [...e.tech, 'Sound design'].slice(0, 3).map((label, k) => { const t = Math.round(dsecs * parseFloat(ats[k]) / 100); return { label, note: NOTES[label] || '', at: ats[k], time: Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0') }; });
+    // The edit page: a placeholder record keeps the screen renderable with no edits.
+    const e = this.ed[s.cur] || { id: '', publicId: '', t: '', by: '@', byName: '', byAvatar: null, tech: [], tags: { cat: [], fmt: [], tq: [], seq: [] }, dur: '0:00', durMs: 0, r: '16 / 9', fmt: 'landscape', bg: 'var(--u-sf2)', colours: [], status: 'published', media: { kind: 'none' }, markers: [] };
+    const dsv = !!s.saved[s.cur];
+    const dsecs = (e.durMs || 0) / 1000 || this.dtSecs();
+    const detail = this.details[e.publicId], dur = dsecs || 1;
+    // Breakdown steps: the edit's markers, with the technique copy behind each.
+    const steps = ((detail && detail.markers) || []).map((m) => { const t = Math.round(m.tMs / 1000), tq = m.technique || {}; return { label: m.name, note: m.note || tq.note || '', why: tq.why || '', use: tq.use || '', at: Math.min(100, m.tMs / 1000 / dur * 100).toFixed(2) + '%', time: Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0') }; });
     const savedN = Object.keys(s.saved).length;
     const ang = Math.min(.999, savedN / 150) * Math.PI * 2, ex = 8 + 6.5 * Math.sin(ang), ey = 8 - 6.5 * Math.cos(ang);
     let ph = s.phase || 'q'; if (ph === 'q' && this.needsAuth()) ph = 'auth';
@@ -763,7 +875,7 @@ export class UvLogic extends DCLogic {
     const onb = {
       isOnb: s.stage === 'onb' && (!s.intro || !!s.introOut),
       introOn: s.stage === 'onb' && !!s.intro, introCls: (s.introFast ? 'fast ' : '') + (s.introOut ? 'out' : ''),
-      introBg: this.poster(ED[0]).bg, introStreak: ED[0].streak || 'rgba(140,170,255,.5)', introC1: this.poster(ED[2]).bg, introC2: this.poster(ED[3]).bg,
+      introBg: this.poster(DEMO[0]).bg, introStreak: DEMO[0].streak || 'rgba(140,170,255,.5)', introC1: this.poster(DEMO[2]).bg, introC2: this.poster(DEMO[3]).bg,
       flashOn: !!s.flash,
       introDust: INTRO_DUST,
       introWheel: this.inWhCb || (this.inWhCb = (ev) => { if (ev.deltaY > 8) this.introFlash(); }),
@@ -782,13 +894,13 @@ export class UvLogic extends DCLogic {
       tour: { tag: TOUR[tn][0], title: TOUR[tn][1], text: TOUR[tn][2] }, tourKey: 'tour' + tn, tourBtn: tn < 2 ? 'Next' : 'Start exploring',
       tourNext: () => { if (tn < 2) this.setState({ tourN: tn + 1 }); else this.onbFinish(); },
       tourDots: [0, 1, 2].map(k => ({ key: 'td' + k, w: k === tn ? '22px' : '6px', bg: k === tn ? 'var(--u-tx)' : 'rgba(var(--u-ink),.25)' })),
-      fan: [0, 2, 4, 7, 9, 10, 11, 12, 13, 15].map((ix, k) => { const e = ED[ix]; return { key: 'fa' + k, bg: e.bg, a: ((k - 2 - tn * 1.5) * 17) + 'deg', dl: (.1 + k * .05).toFixed(2) + 's', txt: e.txt ? e.txt.split('\n')[0].slice(0, 7) : '', tf: e.tf || 'inherit', ts: Math.max(11, Math.round((e.ts || 40) * .35)) + 'px', tw: e.tw || 400, ti: e.ti || 'normal', tc: e.tc || '#FFFFFF' }; }),
+      fan: [0, 2, 4, 7, 9, 10, 11, 12, 13, 15].map((ix, k) => { const e = DEMO[ix]; return { key: 'fa' + k, bg: e.bg, a: ((k - 2 - tn * 1.5) * 17) + 'deg', dl: (.1 + k * .05).toFixed(2) + 's', txt: e.txt ? e.txt.split('\n')[0].slice(0, 7) : '', tf: e.tf || 'inherit', ts: Math.max(11, Math.round((e.ts || 40) * .35)) + 'px', tw: e.tw || 400, ti: e.ti || 'normal', tc: e.tc || '#FFFFFF' }; }),
       bars: [1, 2, 3, 4].map(n => ({ key: 'b' + n, bg: n <= st ? 'var(--u-tx)' : 'var(--u-sf3)' })),
       name: s.name, nameShow: nm || 'there', onName: (ev) => { const v = ev.target.value; this.setState({ name: v, nameErr: false }); if (!this.state.handleTouched && !(pr && pr.onboarded)) { const h = suggestHandle(v); if (h) this.setHandle(h, false); } },
       studio: s.studio, onStudio: (ev) => this.setState({ studio: ev.target.value }),
       autoFocus: this.afCb || (this.afCb = (el) => { if (el && el !== this.afEl) { this.afEl = el; setTimeout(() => { try { el.focus(); } catch (e) {} }, 60); } }),
       roles: ROLES.map(label => { const on = s.role === label; return { label, on, bg: on ? 'var(--u-tx)' : 'var(--u-sf2)', color: on ? 'var(--u-bg)' : 'var(--u-tx)', pick: () => this.setState({ role: on ? '' : label }) }; }),
-      topics: TOPICS.map(([label, ix]) => { const on = s.picks.includes(label), p = this.poster(ED[ix]), e = ED[ix];
+      topics: TOPICS.map(([label, ix]) => { const on = s.picks.includes(label), p = this.poster(DEMO[ix]), e = DEMO[ix];
         return { key: label, label, on, ...p, k: TOPICS.findIndex(t => t[0] === label), word: label.replace(' & ', '\n& '), ts: Math.round((e.ts || 40) * .7) + 'px', streaks: !!e.streak, streak: e.streak || 'transparent', ring2: !!e.ring, ringC: e.ring || 'transparent',
           ring: on ? '3px solid var(--u-tx)' : '3px solid transparent', chk: on ? 'var(--u-tx)' : 'transparent', tick: on ? '✓' : '',
           pick: () => this.setState({ picks: on ? s.picks.filter(x => x !== label) : [...s.picks, label] }) }; }),
@@ -815,9 +927,9 @@ export class UvLogic extends DCLogic {
       headA: s.facet ? s.facet.g + ': ' : s.q ? 'Showing results for ' : nm ? 'Fresh for ' : 'Fresh this week', headB: s.facet ? s.facet.v : s.q ? s.q.toLowerCase() : nm,
       suggest: SUGGEST.map(label => ({ label, go: () => this.search(label) })),
       loading: s.loading, ready: !s.loading, empty: !s.loading && !base.length,
-      items: (() => { const Lq = items.filter(x => x.ratio === '16 / 9' || x.ratio === '1 / 1'), Pq = items.filter(x => !(x.ratio === '16 / 9' || x.ratio === '1 / 1')), out = [];
+      items: (() => { const Lq = items.filter(x => x.fmt === 'landscape' || x.fmt === 'square'), Pq = items.filter(x => !(x.fmt === 'landscape' || x.fmt === 'square')), out = [];
         while (Lq.length || Pq.length) { const want = PATTERN[out.length % 9], src = want === 'L' ? (Lq.length ? Lq : Pq) : (Pq.length ? Pq : Lq), it = src.shift(), n = out.length;
-          const tg = n % 4 === 0 ? ['New', AGO[2 + n % 4]] : [AGO[(n * 7) % 6]];
+          const tg = [it.when];
           out.push({ ...it, ...shape(want), tags: tg.map((label, j) => ({ key: 't' + j, label })) }); }
         return out; })(),
       skel: [0, 1, 2, 3, 4, 5, 6, 7, 8].map(k => ({ key: 'sk' + k, ...shape(PATTERN[k % 9]), dl: (k * .08).toFixed(2) + 's' })),
@@ -833,8 +945,8 @@ export class UvLogic extends DCLogic {
       openSearch: () => this.openSearchPop(),
       searchKey: (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); this.closePops(); } },
       hasRecent: (s.recent || []).length > 0,
-      recent: (s.recent || ['speed ramp', 'match cut']).map((label, k) => { const hit = ED.find(e => (e.t + ' ' + e.tech.join(' ')).toLowerCase().includes(label.toLowerCase())) || ED[k]; return { key: 'r' + k, label, bg: hit.bg, dl: (.1 + k * .04).toFixed(2) + 's', go: () => this.search(label) }; }),
-      ideas: IDEAS.map(([label, ix], k) => { const e = ED[ix]; return { key: label, label, bg: e.bg, txt: e.txt ? e.txt.split('\n')[0].slice(0, 6) : '', tf: e.tf || 'inherit', ts: Math.max(11, Math.round((e.ts || 40) * .32)) + 'px', tw: e.tw || 400, ti: e.ti || 'normal', tc: e.tc || '#FFFFFF', dl: (.18 + k * .04).toFixed(2) + 's', go: () => this.search(label) }; }),
+      recent: (s.recent || ['speed ramp', 'match cut']).map((label, k) => { const hit = this.ed.find(e => e.status === 'published' && (e.t + ' ' + e.tech.join(' ')).toLowerCase().includes(label.toLowerCase())) || DEMO[k % DEMO.length]; return { key: 'r' + k, label, bg: hit.bg, dl: (.1 + k * .04).toFixed(2) + 's', go: () => this.search(label) }; }),
+      ideas: IDEAS.map(([label, ix], k) => { const e = DEMO[ix]; return { key: label, label, bg: e.bg, txt: e.txt ? e.txt.split('\n')[0].slice(0, 6) : '', tf: e.tf || 'inherit', ts: Math.max(11, Math.round((e.ts || 40) * .32)) + 'px', tw: e.tw || 400, ti: e.ti || 'normal', tc: e.tc || '#FFFFFF', dl: (.18 + k * .04).toFixed(2) + 's', go: () => this.search(label) }; }),
       cOn: !!s.cOpen && !s.cOut, cShow: !!s.cOpen, cAnim: s.cOut ? 'out' : 'in', orbCls: s.cOpen && !s.cOut ? 'on' : '',
       toggleColor: () => this.toggleColorPop(), closeColor: () => this.closePops(),
       cTabs: [['grid', 'Grid'], ['spec', 'Spectrum']].map(([k, label]) => { const on = (s.cTab || 'grid') === k; return { key: k, label, on, bg: on ? 'var(--u-tx)' : 'transparent', color: on ? 'var(--u-bg)' : 'var(--u-mu)', pick: () => this.setState({ cTab: k }) }; }),
@@ -859,7 +971,7 @@ export class UvLogic extends DCLogic {
       drops: (s.drops || []).map(d => ({ ...d, poster: d.kind === 'poster', clap: d.kind === 'clap', reel: d.kind === 'reel', play: d.kind === 'play', strip: d.kind === 'strip' })),
       logoRef: this.logoCb || (this.logoCb = (el) => { this.logoEl = el; }),
       eggStart: () => this.eggStart(), eggStop: () => this.eggStop(),
-      heroFaces: [0, 6, 10].map(k => ({ key: 'hf' + k, bg: ED[k].bg })),
+      heroFaces: [0, 6, 10].map(k => ({ key: 'hf' + k, bg: DEMO[k].bg })),
       toggleFilter: () => { clearTimeout(this.fT); this.closePops(); this.setState({ fOpen: true, fOut: false, fNav: 'trend', fq: '', browse: false }); },
       ...this.filterVals(s),
       browse: BROWSE.map(([k, label, q, list]) => { const dim = s.btab && s.btab !== k;
@@ -870,7 +982,7 @@ export class UvLogic extends DCLogic {
       goHome: (ev) => { ev.preventDefault(); this.search(''); },
       savedN, saveArc: savedN ? 'M8 1.5A6.5 6.5 0 ' + (ang > Math.PI ? 1 : 0) + ' 1 ' + ex.toFixed(2) + ' ' + ey.toFixed(2) : 'M8 1.5',
       dLoading: s.dLoading, dReady: !s.dLoading, back: () => { this.stopPlay(); this.setState({ view: s.from === 'saved' || s.from === 'galaxy' ? s.from : 'grid', playing: false }); },
-      d: { ...this.poster(e), ...this.detailVals(s, e, dsecs, steps), title: e.t, by: e.by, av: e.av, ini: e.by.slice(1, 3).toUpperCase(),
+      d: { ...this.poster(e), ...this.detailVals(s, e, dsecs, steps), title: e.t, by: e.by, av: !!e.byAvatar, ini: ((e.byName || '').trim().split(/\s+/).filter(Boolean).map(w => w[0]).join('').slice(0, 2) || e.by.slice(1, 3)).toUpperCase(),
         w: e.r === '9 / 16' ? 'min(100%,420px)' : e.r === '1 / 1' || e.r === '4 / 5' ? 'min(100%,640px)' : '100%',
         saved: dsv, saveLabel: dsv ? 'Saved to board' : 'Save to a board', saveBg: dsv ? 'var(--u-sf3)' : 'var(--u-tx)', saveC: dsv ? 'var(--u-tx)' : 'var(--u-bg)', saveFill: dsv ? 'currentColor' : 'none', save: () => this.toggleSave(s.cur) },
       dock: DOCK.map(([k, label, d]) => k === '|' ? { key: 'sep', sep: true, btn: false, label: '', d: '', bg: 'transparent', color: 'transparent', cur: 'false', go: () => {} } :

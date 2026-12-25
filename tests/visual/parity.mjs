@@ -27,6 +27,9 @@ const EXPECTED_DIFF = {
 // The header avatar shows the account (or a person glyph when signed out) instead of
 // the prototype's placeholder initials, so it is masked on both sides.
 const MASK = 'button[aria-label="Your profile and settings"] > span';
+// Tile chips show real publish times ("New", "3d ago") instead of the prototype's
+// position-based labels, so they are hidden on both sides.
+const HIDE = 'article.uv-card > div:first-child { visibility: hidden !important; }';
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -60,7 +63,10 @@ async function dock(p, label) {
 }
 
 // Fonts load lazily on first use; load the faces the UI uses so both sides settle.
-async function loadFonts(page) {
+async function loadFonts(page, tries = 3) {
+  try { await loadFontsOnce(page); } catch (e) { if (tries <= 1) throw e; await wait(1000); return loadFonts(page, tries - 1); }
+}
+async function loadFontsOnce(page) {
   await page.evaluate(async () => {
     const faces = ['300 40px Fraunces', 'italic 400 40px Fraunces', '400 40px Fraunces', '400 16px "Uvusta Sans"', '500 16px "Uvusta Sans"', '600 16px "Uvusta Sans"', '400 16px "Inter Tight"', '700 16px "Inter Tight"', '400 16px "Instrument Serif"', 'italic 400 16px "Instrument Serif"', '400 16px "DM Mono"'];
     await Promise.all(faces.map((f) => document.fonts.load(f)));
@@ -68,8 +74,25 @@ async function loadFonts(page) {
   });
 }
 
+// Google Fonts throttles repeated downloads; every capture opens a fresh context, so
+// font responses are cached here and shared across contexts.
+const fontCache = new Map();
+async function cacheFonts(ctx) {
+  await ctx.route((url) => url.hostname === 'fonts.googleapis.com' || url.hostname === 'fonts.gstatic.com', async (route) => {
+    const url = route.request().url();
+    let hit = fontCache.get(url);
+    if (!hit) {
+      const res = await route.fetch();
+      hit = { status: res.status(), headers: res.headers(), body: await res.body() };
+      if (res.ok()) fontCache.set(url, hit);
+    }
+    await route.fulfill(hit);
+  });
+}
+
 async function shoot(browser, base, state, viewport) {
   const ctx = await browser.newContext({ viewport, reducedMotion: 'reduce', deviceScaleFactor: 1 });
+  await cacheFonts(ctx);
   const page = await ctx.newPage();
   await page.goto(base + '/', { waitUntil: 'networkidle' });
   await loadFonts(page);
@@ -78,7 +101,7 @@ async function shoot(browser, base, state, viewport) {
   // Park the pointer so no hover state (e.g. the 1.06 button lift) leaks into the shot.
   await page.mouse.move(1, 1);
   await wait(300);
-  const buf = await page.screenshot({ animations: 'disabled', caret: 'hide', mask: [page.locator(MASK)], maskColor: '#FF00FF' });
+  const buf = await page.screenshot({ animations: 'disabled', caret: 'hide', mask: [page.locator(MASK)], maskColor: '#FF00FF', style: HIDE });
   await ctx.close();
   return PNG.sync.read(buf);
 }

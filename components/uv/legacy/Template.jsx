@@ -582,6 +582,12 @@ export function Template({ v }) {
                             <div onClick={v.d?.toggle} className="dt-vid" role="button" aria-label={v.d?.playLabel} style={css(`width:${S(v.d?.vW)};height:${S(v.d?.vH)};aspect-ratio:${S(v.d?.ratio)}`)}>
                               {"\n                "}
                               <span className="uv-a" style={css(`position:absolute;inset:0;background:${S(v.d?.bg)};animation:uvPush 8s ease-out infinite alternate;animation-play-state:${S(v.d?.anim)}`)} />
+                              {v.d?.hls ? (
+                                <video ref={v.d?.vidRef} key={v.d?.by + v.d?.title} playsInline preload="metadata" muted={!!v.d?.muted} aria-hidden="true" style={css(`position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:${S(v.d?.mediaOp)};transition:opacity .3s ease`)} />
+                              ) : null}
+                              {v.d?.embedSrc ? (
+                                <iframe ref={v.d?.embedRef} src={v.d?.embedSrc} title={v.d?.title} allow="autoplay; fullscreen; picture-in-picture; encrypted-media" style={css("position:absolute;inset:0;width:100%;height:100%;border:0")} />
+                              ) : null}
                               {"\n                "}
                               {v.d?.hasTxt ? (
                                 <>
@@ -780,8 +786,8 @@ export function Template({ v }) {
                           {"\n              "}
                           <div className="dt-by">
                             {"\n                "}
-                            <span className="dt-av" style={css(`background:${S(v.d?.avBg)}`)}>
-                              {I(v.d?.ini)}
+                            <span className="dt-av" style={css(`background:${S(v.d?.avBg)};overflow:hidden`)}>
+                              {v.d?.avatar ? <img src={v.d?.avatar} alt="" referrerPolicy="no-referrer" style={css("width:100%;height:100%;object-fit:cover;display:block")} /> : I(v.d?.ini)}
                             </span>
                             {"\n                "}
                             <span className="dt-byt">
@@ -815,7 +821,7 @@ export function Template({ v }) {
                                 {"Techniques"}
                               </dt>
                               <dd>
-                                {I(v.d?.nSteps)}
+                                {I(v.d?.nUniq)}
                               </dd>
                             </div>
                             {"\n              "}
@@ -950,7 +956,9 @@ export function Template({ v }) {
                             <button type="button" onClick={df?.open} aria-current={df?.cur} className="cr-draft">
                               {"\n              "}
                               <span className="cr-dthumb">
-                                {df?.hasUrl ? (
+                                {df?.hasThumb ? (
+                                  <img src={df?.thumb} alt="" style={css("width:100%;height:100%;object-fit:cover;display:block")} />
+                                ) : df?.hasUrl ? (
                                   <>
                                   <video src={df?.url} muted="muted" preload="metadata" playsInline="playsinline" />
                                   </>
@@ -1047,7 +1055,13 @@ export function Template({ v }) {
                             {"\n                  "}
                             <div className="cr-pframe" style={css(`aspect-ratio:${S(v.c?.ratioCss)}`)}>
                               {"\n                    "}
-                              <video ref={v.c?.vidRef} src={v.c?.url} muted="muted" loop="loop" autoPlay="autoplay" playsInline="playsinline" onLoadedMetadata={v.c?.meta} />
+                              {v.c?.embedSrc ? (
+                                <iframe key={v.c?.srcKey} ref={v.c?.embedRef} src={v.c?.embedSrc} title={v.c?.fileName} allow="autoplay; fullscreen; picture-in-picture; encrypted-media" style={css("display:block;width:100%;height:100%;border:0")} />
+                              ) : v.c?.processing ? (
+                                <div role="status" style={css("width:100%;height:100%;min-height:200px;display:grid;place-items:center;color:var(--cr-mu);font-size:14px")}>{"Processing your video…"}</div>
+                              ) : (
+                                <video key={v.c?.srcKey} ref={v.c?.vidRef} src={v.c?.url} muted="muted" loop="loop" autoPlay="autoplay" playsInline="playsinline" onLoadedMetadata={v.c?.meta} />
+                              )}
                               {"\n                  "}
                             </div>
                             {"\n                  "}
@@ -1097,7 +1111,7 @@ export function Template({ v }) {
                             </label>
                             {"\n                  "}
                             <div className="cr-irow">
-                              <input id="cr-url" value={VAL(v.c?.urlDraft)} onChange={v.c?.onUrl} placeholder="Paste a Vimeo, YouTube or Drive link" className="cr-input" inputMode="url" />
+                              <input id="cr-url" value={VAL(v.c?.urlDraft)} onChange={v.c?.onUrl} placeholder="Paste a Vimeo or YouTube link" className="cr-input" inputMode="url" />
                               <button className="cr-btn cr-btn-soft">
                                 {"Import"}
                               </button>
@@ -1284,6 +1298,17 @@ export function Template({ v }) {
                           <input id="cr-credit" value={VAL(v.c?.credit)} onChange={v.c?.onCredit} placeholder="Where the full piece lives, to credit the work" className="cr-input cr-bare" inputMode="url" />
                           {"\n              "}
                         </div>
+                        <div className="cr-field">
+                          <label htmlFor="cr-cname" className="cr-label">
+                            {"Credit the original creator "}
+                            <span className="cr-mute">{"(optional)"}</span>
+                          </label>
+                          <input id="cr-cname" value={VAL(v.c?.creditName)} onChange={v.c?.onCreditName} maxLength="80" placeholder="Who made the original, if it isn’t you" className="cr-input cr-bare" />
+                        </div>
+                        <label className={`cr-field ${S(v.c?.rightsBad)}`} style={css("flex-direction:row;align-items:flex-start;gap:12px;cursor:pointer")}>
+                          <input type="checkbox" checked={CHK(v.c?.rights)} onChange={v.c?.onRights} style={css("flex:none;width:18px;height:18px;margin:2px 0 0;accent-color:var(--cr-tx);cursor:pointer")} />
+                          <span className="cr-small" style={css("line-height:1.55;color:var(--cr-soft)")}>{"I made this edit or have the right to share it, and I’ve credited the original work where it’s due."}</span>
+                        </label>
                         {"\n              "}
                         <p className="cr-mute cr-small" style={css("margin:4px 2px 0")}>
                           {I(v.c?.hint)}

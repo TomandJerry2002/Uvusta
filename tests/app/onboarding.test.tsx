@@ -9,6 +9,7 @@ vi.mock("server-only", () => ({}));
 vi.mock("@/lib/profile/actions", () => ({ checkHandle: vi.fn(), saveOnboarding: vi.fn(), saveSettings: vi.fn(), setAvatar: vi.fn() }));
 
 const { UvApp } = await import("@/components/uv/UvApp");
+const { demoEdits } = await import("@/lib/data/demo");
 
 // jsdom lacks these. Reduced motion makes the app skip its animations, as it does for
 // people who ask for less motion.
@@ -42,6 +43,15 @@ function fakeApi(over: Partial<UvApi> = {}): UvApi & Record<string, ReturnType<t
     uploadAvatar: vi.fn(),
     revertToGoogleAvatar: vi.fn(),
     markIntroSeen: vi.fn(),
+    fetchEdit: vi.fn(async () => null),
+    listDrafts: vi.fn(async () => []),
+    saveDraft: vi.fn(async () => ({ ok: true as const, id: "00000000-0000-0000-0000-000000000001", updatedAt: new Date().toISOString() })),
+    deleteDraft: vi.fn(async () => ({ ok: true })),
+    getVideo: vi.fn(async () => null),
+    publishDraft: vi.fn(async () => ({ ok: false as const, error: "failed" as const })),
+    requestUpload: vi.fn(async () => ({ ok: false as const, error: "failed" })),
+    sendFile: vi.fn(() => ({ abort() {} })),
+    importLink: vi.fn(async () => ({ ok: false as const, error: "failed" })),
     ...over,
   } as never;
 }
@@ -56,6 +66,9 @@ function renderApp(o: Opts = {}) {
       introSeen={o.introSeen ?? false}
       authEnabled={o.authEnabled ?? true}
       initial={{ signin: o.signin ?? null, onb: o.onb ?? false, authError: o.authError ?? null }}
+      edits={demoEdits()}
+      detail={null}
+      demo
       api={api}
     />,
   );

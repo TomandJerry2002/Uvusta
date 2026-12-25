@@ -5,6 +5,7 @@ import { parseAppPath } from "@/lib/routes";
 import { getSession } from "@/lib/auth/session";
 import { safeNextPath } from "@/lib/auth/redirect";
 import { supabaseEnv } from "@/lib/supabase/env";
+import { getEditDetail, listEdits } from "@/lib/data/edits";
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? null;
 
@@ -15,7 +16,13 @@ export default async function Page(props: PageProps<"/[[...slug]]">) {
 
   const sp = await props.searchParams;
   const signin = one(sp.signin);
-  const [session, jar] = await Promise.all([getSession(), cookies()]);
+  const [session, jar, edits, detail] = await Promise.all([
+    getSession(),
+    cookies(),
+    listEdits(),
+    route.view === "detail" && route.id ? getEditDetail(route.id) : Promise.resolve(null),
+  ]);
+  if (route.view === "detail" && !detail) notFound();
 
   return (
     <UvApp
@@ -23,6 +30,9 @@ export default async function Page(props: PageProps<"/[[...slug]]">) {
       session={session}
       introSeen={jar.get("uv-intro")?.value === "seen"}
       authEnabled={supabaseEnv() !== null}
+      edits={edits}
+      detail={detail}
+      demo={supabaseEnv() === null}
       initial={{
         // ?signin=/saved: a signed-out visit to an account-only screen (see proxy.ts).
         signin: signin ? safeNextPath(signin) : null,

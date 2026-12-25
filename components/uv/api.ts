@@ -7,6 +7,8 @@ import { AUTH_PROVIDERS, type AuthProviderId } from "@/lib/auth/providers";
 import { checkHandle, saveOnboarding, saveSettings } from "@/lib/profile/actions";
 import { uploadAvatar, revertToGoogleAvatar } from "@/lib/profile/avatar-upload";
 import type { OnboardingInput, SettingsInput } from "@/lib/profile/schemas";
+import { deleteDraft, fetchEditDetail, getVideo, listDrafts, publishDraft, saveDraft } from "@/lib/data/drafts";
+import { importLink, requestUpload, sendFile } from "@/lib/video/upload-client";
 
 export const INTRO_COOKIE = "uv-intro";
 
@@ -22,6 +24,16 @@ export type UvApi = {
   revertToGoogleAvatar: typeof revertToGoogleAvatar;
   /** Remembers on this device that the intro was seen or skipped. */
   markIntroSeen: () => void;
+  // Edits, drafts and uploads (phase 2)
+  fetchEdit: typeof fetchEditDetail;
+  listDrafts: typeof listDrafts;
+  saveDraft: typeof saveDraft;
+  deleteDraft: typeof deleteDraft;
+  getVideo: typeof getVideo;
+  publishDraft: typeof publishDraft;
+  requestUpload: typeof requestUpload;
+  sendFile: typeof sendFile;
+  importLink: typeof importLink;
 };
 
 export const browserApi: UvApi = {
@@ -37,4 +49,13 @@ export const browserApi: UvApi = {
   markIntroSeen: () => {
     document.cookie = `${INTRO_COOKIE}=seen; Max-Age=31536000; Path=/; SameSite=Lax`;
   },
+  fetchEdit: fetchEditDetail,
+  listDrafts,
+  saveDraft,
+  deleteDraft,
+  getVideo,
+  publishDraft,
+  requestUpload,
+  sendFile,
+  importLink,
 };

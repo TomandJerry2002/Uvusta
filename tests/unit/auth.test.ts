@@ -86,12 +86,12 @@ describe("protected screens", () => {
 
 describe("app routes", () => {
   it("round-trips every screen", () => {
-    for (const r of [{ view: "grid" }, { view: "detail", cur: 7 }, { view: "new" }, { view: "saved" }, { view: "galaxy" }] as const) {
+    for (const r of [{ view: "grid" }, { view: "detail", id: "aZ3k9QmP2x" }, { view: "new" }, { view: "saved" }, { view: "galaxy" }] as const) {
       expect(parseAppPath(pathForRoute(r))).toEqual(r);
     }
   });
   it("rejects unknown paths", () => {
-    for (const p of ["/nope", "/e/x", "/e/3/4", "/saved/x/y"]) expect(parseAppPath(p)).toBeNull();
+    for (const p of ["/nope", "/e/x", "/e/abc", "/e/has-dash", "/e/3/4", "/saved/x/y"]) expect(parseAppPath(p)).toBeNull();
   });
 });
 
