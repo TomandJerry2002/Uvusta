@@ -2,13 +2,13 @@ import "server-only";
 import { cache } from "react";
 import { createSupabaseServerClient } from "@/lib/supabase/server";
 import { avatarPublicUrl } from "@/lib/supabase/env";
-import { demoEditDetail, demoEdits } from "./demo";
+import { demoEditDetail } from "./demo";
 import { FORMAT_RATIO, formatFacets, mmss, type EditCard, type EditDetail, type EditFormat, type EditMarker, type EditMedia } from "./types";
 
-// Reading edits for the feed, the edit page and the galaxy. RLS decides visibility:
+// Reading edits: card rows (shared with lib/search) and the edit page. RLS decides visibility:
 // everyone sees published edits; creators also see their own processing ones.
 
-const CARD_COLUMNS = `
+export const CARD_COLUMNS = `
   id, public_id, title, format, aspect_ratio, duration_ms, source, playback_id, external_id,
   thumbnail_url, dominant_colours, demo_poster, status, published_at, created_at, creator_id,
   marker_count, technique_count,
@@ -18,10 +18,7 @@ const CARD_COLUMNS = `
   edit_creative_sequences(sequence:creative_sequences(label))
 `;
 
-/** How many edits the feed and galaxy load at once (search is client-side for now). */
-export const FEED_LIMIT = 200;
-
-type Row = Record<string, unknown> & {
+export type Row = Record<string, unknown> & {
   id: string;
   public_id: string;
   title: string;
@@ -86,26 +83,12 @@ export function toCard(row: Row, viewerId: string | null): EditCard {
   };
 }
 
-async function viewer() {
+export async function viewer() {
   const supabase = await createSupabaseServerClient();
   if (!supabase) return null;
   const { data } = await supabase.auth.getClaims();
   return { supabase, userId: typeof data?.claims?.sub === "string" ? data.claims.sub : null };
 }
-
-/** Published edits, newest first, with the viewer's own unpublished ones on top. */
-export const listEdits = cache(async (): Promise<EditCard[]> => {
-  const v = await viewer();
-  if (!v) return demoEdits();
-  const { data, error } = await v.supabase
-    .from("edits")
-    .select(CARD_COLUMNS)
-    .in("status", ["published", "processing", "failed"])
-    .order("published_at", { ascending: false, nullsFirst: true })
-    .limit(FEED_LIMIT);
-  if (error || !data) return [];
-  return (data as unknown as Row[]).map((r) => toCard(r, v.userId)).filter((c) => c.status === "published" || c.mine);
-});
 
 /** One edit with its markers and the technique copy behind the Breakdown panel. */
 export const getEditDetail = cache(async (publicId: string): Promise<EditDetail | null> => {

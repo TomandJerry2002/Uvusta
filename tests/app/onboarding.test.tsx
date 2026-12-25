@@ -66,7 +66,9 @@ function renderApp(o: Opts = {}) {
       introSeen={o.introSeen ?? false}
       authEnabled={o.authEnabled ?? true}
       initial={{ signin: o.signin ?? null, onb: o.onb ?? false, authError: o.authError ?? null }}
-      edits={demoEdits()}
+      feed={{ edits: demoEdits(), next: null, pinned: [] }}
+      query={{ q: "", facet: null, colours: [] }}
+      browse={null}
       detail={null}
       demo
       api={api}

@@ -72,6 +72,26 @@ export function Template({ v }) {
                   {"\n      "}
                   <div id="uv-sdrop" role="region" aria-label="Search suggestions" className={`uv-pop ${S(v.sAnim)}`} style={css("position:absolute;left:50%;top:calc(100% + 10px);width:min(640px,92vw);display:flex;flex-direction:column;gap:12px;padding:20px 16px 16px;border-radius:24px;background:var(--u-sf);border:1px solid rgba(var(--u-ink),.06);box-shadow:0 40px 90px -30px rgba(0,0,0,.95);transform-origin:50% 0")}>
                     {"\n        "}
+                    {v.hasSugg ? (
+                      <>
+                      <h2 className="uv-pi" style={css("margin:0 4px;font-size:16px;font-weight:600;color:var(--u-tx);animation-delay:.08s")}>
+                        {"Suggestions"}
+                      </h2>
+                      <div style={css("display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px")}>
+                        {L(v.sugg).map((sg, $i) => (
+                          <Fragment key={sg?.key ?? $i}>
+                            <button type="button" onClick={sg?.go} className="uv-pi uv-srow" style={css(`display:flex;align-items:center;gap:14px;height:84px;padding:8px;border:0;border-radius:16px;background:var(--u-sf2);color:var(--u-tx);text-align:left;font-size:16px;font-weight:500;cursor:pointer;animation-delay:${S(sg?.dl)}`)}>
+                              <span style={css(`flex:none;width:68px;height:68px;border-radius:10px;background:${S(sg?.bg)}`)} />
+                              <span style={css("display:flex;flex-direction:column;gap:4px;min-width:0")}>
+                                <span style={css("overflow:hidden;text-overflow:ellipsis;white-space:nowrap")}>{I(sg?.label)}</span>
+                                <span style={css("font-size:13px;font-weight:500;color:var(--u-mu)")}>{I(sg?.kind)}</span>
+                              </span>
+                            </button>
+                          </Fragment>
+                        ))}
+                      </div>
+                      </>
+                    ) : null}
                     {v.hasRecent ? (
                       <>
                       {"\n          "}
@@ -95,6 +115,8 @@ export function Template({ v }) {
                       </>
                     ) : null}
                     {"\n        "}
+                    {v.showIdeas ? (
+                    <>
                     <h2 className="uv-pi" style={css("margin:6px 4px 0;font-size:16px;font-weight:600;color:var(--u-tx);animation-delay:.16s")}>
                       {"Ideas for you"}
                     </h2>
@@ -113,6 +135,8 @@ export function Template({ v }) {
                       ))}
                       {"\n        "}
                     </div>
+                    </>
+                    ) : null}
                     {"\n      "}
                   </div>
                   {"\n    "}
@@ -392,8 +416,18 @@ export function Template({ v }) {
                   {v.empty ? (
                     <>
                     <p style={css("margin:80px 0;text-align:center;font-size:16px;color:var(--u-mu)")}>
-                      {"Nothing in this part of the sky yet. Try a technique, like “speed ramp”."}
+                      {I(v.emptyText)}
                     </p>
+                    </>
+                  ) : null}
+                  {v.failed ? (
+                    <>
+                    <div role="alert" style={css("margin:80px 0;display:flex;flex-direction:column;align-items:center;gap:16px;text-align:center;font-size:16px;color:var(--u-mu)")}>
+                      {"Couldn’t load edits. Check your connection and try again."}
+                      <button type="button" onClick={v.retry} className="uv-tb" style={css("height:40px;padding:0 18px;border:0;border-radius:999px;background:var(--u-tx);color:var(--u-bg);font-size:15px;font-weight:600;cursor:pointer")}>
+                        {"Try again"}
+                      </button>
+                    </div>
                     </>
                   ) : null}
                   {"\n        "}
@@ -520,6 +554,16 @@ export function Template({ v }) {
                     <>
                     <p style={css("margin:24px 0 0;text-align:center;font-size:14px;color:var(--u-mu)")}>
                       {"✦ You’ve reached the edge of this sky."}
+                    </p>
+                    </>
+                  ) : null}
+                  {v.moreFailed ? (
+                    <>
+                    <p role="alert" style={css("margin:24px 0 0;display:flex;justify-content:center;align-items:center;gap:12px;font-size:14px;color:var(--u-mu)")}>
+                      {"Couldn’t load more edits."}
+                      <button type="button" onClick={v.retry} className="uv-ghost" style={css("height:32px;padding:0 14px;border:0;border-radius:999px;background:var(--u-sf3);color:var(--u-tx);font-size:14px;font-weight:600;cursor:pointer")}>
+                        {"Try again"}
+                      </button>
                     </p>
                     </>
                   ) : null}

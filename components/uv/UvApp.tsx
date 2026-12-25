@@ -6,7 +6,9 @@ import { Template } from "./legacy/Template";
 import { browserApi, type UvApi } from "./api";
 import type { AppRoute } from "@/lib/routes";
 import type { Session } from "@/lib/profile/types";
-import type { EditCard, EditDetail } from "@/lib/data/types";
+import type { EditDetail } from "@/lib/data/types";
+import type { BrowseData, SearchPage } from "@/lib/search/types";
+import type { FeedQuery } from "@/lib/search/url";
 
 export type UvAppProps = {
   route: AppRoute;
@@ -16,8 +18,12 @@ export type UvAppProps = {
   /** Supabase is configured, so sign-in can work. */
   authEnabled: boolean;
   initial: { signin: string | null; onb: boolean; authError: string | null };
-  /** Feed edits (newest first). */
-  edits: EditCard[];
+  /** The feed's first page for `query`, or null when it couldn't load. */
+  feed: SearchPage | null;
+  /** The search, facet or colours in the URL (empty for the plain feed). */
+  query: FeedQuery;
+  /** Browse tabs and the Filter panel: facet values, thumbnails, trending editors. */
+  browse: BrowseData | null;
   /** The edit page's edit, when the URL is /e/:id. */
   detail: EditDetail | null;
   /** No backend: the prototype's sample edits and boards are shown. */

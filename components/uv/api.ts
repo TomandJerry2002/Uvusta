@@ -9,6 +9,7 @@ import { uploadAvatar, revertToGoogleAvatar } from "@/lib/profile/avatar-upload"
 import type { OnboardingInput, SettingsInput } from "@/lib/profile/schemas";
 import { deleteDraft, fetchEditDetail, getVideo, listDrafts, publishDraft, saveDraft } from "@/lib/data/drafts";
 import { importLink, requestUpload, sendFile } from "@/lib/video/upload-client";
+import { fetchEdits, fetchSuggestions } from "@/lib/search/actions";
 
 export const INTRO_COOKIE = "uv-intro";
 
@@ -34,6 +35,9 @@ export type UvApi = {
   requestUpload: typeof requestUpload;
   sendFile: typeof sendFile;
   importLink: typeof importLink;
+  // Feed, browse and search (phase 3)
+  searchEdits: typeof fetchEdits;
+  suggest: typeof fetchSuggestions;
 };
 
 export const browserApi: UvApi = {
@@ -58,4 +62,6 @@ export const browserApi: UvApi = {
   requestUpload,
   sendFile,
   importLink,
+  searchEdits: fetchEdits,
+  suggest: fetchSuggestions,
 };

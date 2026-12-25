@@ -11,6 +11,10 @@ import { markerProblem } from '@/lib/data/markers';
 import { hlsUrl, youtubeEmbedUrl, vimeoEmbedUrl } from '@/lib/video/playback';
 import { videoController, embedController } from '@/lib/video/player';
 import { uploadMessage } from '@/lib/video/upload-client';
+import { demoEdits } from '@/lib/data/demo';
+import { MemorySearch } from '@/lib/search/memory';
+import { FACET_GROUPS, PAGE_SIZE } from '@/lib/search/types';
+import { EMPTY_QUERY, feedQueryString, parseFeedQuery, sameFeedQuery } from '@/lib/search/url';
 
 // Tile chip from the real publish time.
 const DAY_MS = 86400000;
@@ -43,7 +47,7 @@ const initialsOf = (name) => (name || '').trim().split(/\s+/).filter(Boolean).ma
 const SUGGEST = ['Speed ramp', 'Match cut', 'Kinetic type', 'Color grade', 'Datamosh'];
 const SK = ['16 / 9', '4 / 5', '9 / 16', '1 / 1', '4 / 5', '16 / 9', '9 / 16', '4 / 5'];
 const DOCK = [['home', 'Home', 'M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5h-5v5H5a1 1 0 0 1-1-1z'], ['new', 'Add an edit', 'M12 5v14M5 12h14'], ['boards', 'Your boards', 'M7 4.5h10a.5.5 0 0 1 .5.5v14.5L12 16l-5.5 3.5V5a.5.5 0 0 1 .5-.5z'], ['galaxy', 'Galaxy view', 'M12 3.5l1.7 5.3 5.3 1.7-5.3 1.7L12 17.5l-1.7-5.3L5 10.5l5.3-1.7z']];
-const PER = 16;
+const PER = PAGE_SIZE;
 const shape = (o) => o === 'L' ? { o, vw: '90%', vh: 'auto', vr: '16 / 9', rad: '14px' } : { o, vw: 'auto', vh: '88%', vr: '9 / 16', rad: '30px' };
 const PATTERN = ['L', 'P', 'P', 'P', 'L', 'P', 'P', 'P', 'L'];
 const HUES = [188, 205, 225, 255, 280, 315, 350, 12, 28, 40, 52, 95];
@@ -53,12 +57,10 @@ const SWATCHES = [...Array.from({ length: 12 }, (_, c) => hsl2hex(0, 0, 100 - c 
 const hex2rgb = (x) => { const m = (x || '').replace('#', ''); return [0, 2, 4].map(i => parseInt(m.slice(i, i + 2), 16) || 0); };
 const edRgbs = (e) => ((e.colours && e.colours.length ? e.colours : (e.bg.match(/#[0-9A-Fa-f]{6}/g) || ['#808080'])).slice(0, 3)).map(hex2rgb);
 const IDEAS = [['Transitions', 3], ['Color grade', 4], ['Kinetic type', 2], ['Datamosh', 9], ['Music Videos', 7], ['Documentaries', 14]];
-const BROWSE = [
-  ['cat', 'Categories', 'What kind of work is it?', ['Cinematic', 'Short-form Content', 'Music Videos', 'Commercials & Ads', 'Motion Design', 'Documentaries']],
-  ['fmt', 'Format', 'What format or style of video are you exploring?', ['Reels', 'TikTok', 'YouTube Shorts', 'YouTube Videos', 'Vertical Videos', 'Horizontal Videos']],
-  ['tq', 'Technique', 'What editing technique do you want to discover?', ['Speed Ramping', 'Match Cuts', 'Masking', 'Motion Tracking', 'Transitions', 'Motion Blur']],
-  ['seq', 'Creative Sequences', 'How is the video structured, or how does the edit progress?', ['Intro & Hooks', 'Scene Transitions', 'Beat Synchronization', 'Build-ups & Drops', 'Montage Sequences', 'Before & After']]
-];
+// Browse groups (Categories, Format, Technique, Creative Sequences). Their values,
+// counts and thumbnails come from the browse data (browse_facets()).
+const GROUP_LABEL = { ...Object.fromEntries(FACET_GROUPS.map(g => [g.k, g.label])), color: 'Colour' };
+const SUGG_KIND = { technique: 'Technique', category: 'Category', creator: 'Editor', edit: 'Edit' };
 const ROLES = ['Video Editor', 'Motion Designer', 'Colorist', 'Director', 'Creative Director', 'Producer', 'Other'];
 const TOPICS = [['Transitions', 3], ['Speed ramps', 0], ['Kinetic type', 2], ['Color grading', 4], ['Music videos', 7], ['Short-form', 15], ['Documentary', 14], ['Motion graphics', 5], ['3D & CGI', 11], ['Glitch & datamosh', 9], ['Title sequences', 6], ['Film looks', 10]];
 
@@ -70,10 +72,17 @@ export class UvLogic extends DCLogic {
     const r = props && props.route;
     // Real edits (or the prototype's samples when there's no backend). Indexes into
     // this.ed identify an edit for the session; new ones are appended.
-    this.ed = ((props && props.edits) || []).slice();
+    this.ed = []; this.byId = new Map(); this.qSeq = 0; this.sgSeq = 0;
     this.details = {};
+    // The feed: the server's first page for the URL's query; later pages load on scroll.
+    const feed = props && props.feed, q0 = (props && props.query) || EMPTY_QUERY;
+    this.bd = (props && props.browse) || null;
+    const f0 = q0.colours.length ? { k: 'color', v: q0.colours[0], list: q0.colours, g: GROUP_LABEL.color } : q0.facet ? { ...q0.facet, g: GROUP_LABEL[q0.facet.k] } : null;
+    Object.assign(this.state, { q: f0 ? '' : q0.q, draft: f0 ? '' : q0.q, facet: f0 });
+    this.qIn = this.queryFor(this.state.q, f0);
+    this.state.res = { ids: feed ? [...new Set(this.absorb([...(feed.pinned || []), ...feed.edits]))] : [], next: feed ? feed.next : null, loading: false, more: false, error: feed ? null : 'load' };
     const dt = props && props.detail;
-    if (dt) { this.details[dt.publicId] = dt; if (!this.ed.some(x => x.publicId === dt.publicId)) this.ed.push(dt); }
+    if (dt) { this.details[dt.publicId] = dt; this.absorb([dt]); }
     if (props && props.demo) Object.assign(this.state, { saved: { 0: 8, 2: 7, 3: 6, 5: 5, 7: 4, 9: 3, 10: 2, 13: 1 }, boardOf: { 3: 'Transitions to steal', 9: 'Transitions to steal', 0: 'Transitions to steal', 5: 'Colour references', 13: 'Colour references', 2: 'Type in motion' }, boardList: ['Transitions to steal', 'Colour references', 'Type in motion', 'Client moodboard'] });
     if (r && r.view !== 'grid') { this.state.view = r.view; if (r.view === 'detail') { const i = this.ed.findIndex(x => x.publicId === r.id); if (i >= 0) this.state.cur = i; } }
     // Signed in: start from the account (name, answers, settings).
@@ -156,8 +165,10 @@ export class UvLogic extends DCLogic {
   // Keep the address bar in step with the screen, and follow back/forward.
   syncUrl() {
     if (typeof window === 'undefined') return;
-    const s = this.state, e = this.ed[s.cur], p = pathForRoute({ view: s.view === 'detail' && !e ? 'grid' : s.view, id: e && e.publicId });
-    if (window.location.pathname !== p) window.history.pushState(null, '', p);
+    const s = this.state, e = this.ed[s.cur], view = s.view === 'detail' && !e ? 'grid' : s.view, p = pathForRoute({ view, id: e && e.publicId });
+    const fq = view === 'grid' ? this.feedQuery() : EMPTY_QUERY;
+    if (window.location.pathname === p && sameFeedQuery(parseFeedQuery(new URLSearchParams(window.location.search)), fq)) return;
+    window.history.pushState(null, '', p + feedQueryString(fq));
   }
   onPopState() {
     const r = parseAppPath(window.location.pathname); if (!r) return;
@@ -165,7 +176,12 @@ export class UvLogic extends DCLogic {
     else if (r.view === 'new') this.openCreate();
     else if (r.view === 'saved') this.openSaved();
     else if (r.view === 'galaxy') this.openGal();
-    else if (this.state.view !== 'grid') { this.stopPlay(); this.setState({ view: 'grid' }); }
+    else {
+      // Back or forward to another search: run it (the URL already says it).
+      const fq = parseFeedQuery(new URLSearchParams(window.location.search));
+      if (!sameFeedQuery(fq, this.feedQuery())) { this.stopPlay(); this.search(fq.q, fq.colours.length ? { k: 'color', v: fq.colours[0], list: fq.colours, g: GROUP_LABEL.color } : fq.facet ? { ...fq.facet, g: GROUP_LABEL[fq.facet.k] } : null); }
+      else if (this.state.view !== 'grid') { this.stopPlay(); this.setState({ view: 'grid' }); }
+    }
   }
   setState(o, cb) {
     const st = this.state || {};
@@ -189,7 +205,7 @@ export class UvLogic extends DCLogic {
     }
     return super.setState(o, cb);
   }
-  state = { recent: ['speed ramp', 'match cut'], stage: 'onb', intro: true, step: 1, name: '', role: '', studio: '', picks: [], q: '', draft: '', loading: false, pages: 1, more: false, view: 'grid', cur: 0, dLoading: false, saved: {}, boardOf: {}, boardList: [], sBoard: 'all', sSort: 'recent', dock: false, cDrafts: [], ...UvLogic.prototype.blankForm() };
+  state = { recent: ['speed ramp', 'match cut'], stage: 'onb', intro: true, step: 1, name: '', role: '', studio: '', picks: [], q: '', draft: '', sugg: [], view: 'grid', cur: 0, dLoading: false, saved: {}, boardOf: {}, boardList: [], sBoard: 'all', sSort: 'recent', dock: false, cDrafts: [], ...UvLogic.prototype.blankForm() };
   slideSync() {
     try {
       document.querySelectorAll('[data-slide]').forEach(c => {
@@ -225,7 +241,7 @@ export class UvLogic extends DCLogic {
     const flags = this.props.initial || {};
     if (flags.authError) this.toast(flags.authError === 'cancelled' ? 'Sign-in cancelled' : 'Sign-in didn’t finish. Try again.');
     // Drop the one-off ?signin / ?onb / ?auth_error flags from the address bar.
-    if (flags.authError || flags.onb || flags.signin) { try { window.history.replaceState(null, '', window.location.pathname); } catch (e) {} }
+    if (flags.authError || flags.onb || flags.signin) { try { window.history.replaceState(null, '', window.location.pathname + feedQueryString(parseFeedQuery(new URLSearchParams(window.location.search)))); } catch (e) {} }
     try { this.mqDark = window.matchMedia('(prefers-color-scheme: light)'); this.onMq = () => { if ((this.state.theme || 'dark') === 'system') this.applyTheme('system'); }; this.mqDark.addEventListener && this.mqDark.addEventListener('change', this.onMq); } catch (e) {}
     this.onDocDown = (ev) => { const t = ev.target; if (t && t.closest && t.closest('[data-uv-search]')) return; this.closePops(); };
     document.addEventListener('pointerdown', this.onDocDown, true);
@@ -239,8 +255,7 @@ export class UvLogic extends DCLogic {
   }
   openSearchPop() { clearTimeout(this.popT); if (this.state.sOpen && !this.state.sOut) return; this.setState({ sOpen: true, sOut: false, cOpen: false, cOut: false, browse: false }); }
   toggleColorPop() { clearTimeout(this.popT); if (this.state.cOpen && !this.state.cOut) { this.closePops(); return; } this.setState({ cOpen: true, cOut: false, sOpen: false, sOut: false, browse: false, cSel: this.state.cSel || '#000000' }); }
-  componentWillUnmount() { clearTimeout(this.hT); clearTimeout(this.crSaveT); clearInterval(this.crPollI); if (this.crUp) this.crUp.abort(); if (this.dtCtl) this.dtCtl.destroy(); if (this.crCtl) this.crCtl.destroy(); try { window.removeEventListener('popstate', this.onPop); window.removeEventListener('resize', this.onSlRs); cancelAnimationFrame(this.slR); } catch (e) {} try { this.mqDark && this.mqDark.removeEventListener('change', this.onMq); } catch (e) {} clearTimeout(this.ptA); clearTimeout(this.ptB); clearTimeout(this.ptC); clearTimeout(this.popOff); cancelAnimationFrame(this.crRaf); this.galUnmount && this.galUnmount(); clearTimeout(this.unT); clearTimeout(this.tsT); clearInterval(this.pI); clearTimeout(this.cpT); clearTimeout(this.popOn); clearInterval(this.eggI); clearTimeout(this.eggT); clearTimeout(this.fT); document.removeEventListener('pointerdown', this.onDocDown, true); clearTimeout(this.popT); clearTimeout(this.t1); clearTimeout(this.t2); clearTimeout(this.t3); clearTimeout(this.dT); if (this.io) this.io.disconnect(); }
-  maxP(base) { return Math.max(1, Math.ceil(base.length / PER)); }
+  componentWillUnmount() { clearTimeout(this.sgT); this.qSeq++; this.sgSeq++; clearTimeout(this.hT); clearTimeout(this.crSaveT); clearInterval(this.crPollI); if (this.crUp) this.crUp.abort(); if (this.dtCtl) this.dtCtl.destroy(); if (this.crCtl) this.crCtl.destroy(); try { window.removeEventListener('popstate', this.onPop); window.removeEventListener('resize', this.onSlRs); cancelAnimationFrame(this.slR); } catch (e) {} try { this.mqDark && this.mqDark.removeEventListener('change', this.onMq); } catch (e) {} clearTimeout(this.ptA); clearTimeout(this.ptB); clearTimeout(this.ptC); clearTimeout(this.popOff); cancelAnimationFrame(this.crRaf); this.galUnmount && this.galUnmount(); clearTimeout(this.unT); clearTimeout(this.tsT); clearInterval(this.pI); clearTimeout(this.cpT); clearTimeout(this.popOn); clearInterval(this.eggI); clearTimeout(this.eggT); clearTimeout(this.fT); document.removeEventListener('pointerdown', this.onDocDown, true); clearTimeout(this.popT); clearTimeout(this.t1); clearTimeout(this.t2); clearTimeout(this.t3); clearTimeout(this.dT); if (this.io) this.io.disconnect(); }
   // Visible edits: published ones, plus the viewer's own still processing; theirs first,
   // then newest first.
   all() {
@@ -248,20 +263,76 @@ export class UvLogic extends DCLogic {
     return this.ed.map((e, i) => ({ e, i })).filter(({ e }) => e.status === 'published' || e.mine)
       .sort((a, b) => rank(a.e) - rank(b.e) || (Date.parse(b.e.publishedAt || 0) || 0) - (Date.parse(a.e.publishedAt || 0) || 0) || a.i - b.i);
   }
-  list() { const f = this.state.facet, q = this.state.q.trim().toLowerCase(), all = this.all();
-    if (f && f.k === 'color') { const want = (f.list || [f.v]).map(hex2rgb), d = (e) => Math.min(...want.flatMap(w => edRgbs(e).map(r => Math.hypot(r[0] - w[0], (r[1] - w[1]) * 1.2, r[2] - w[2])))); return all.filter(o => o.e.status === 'published').sort((a, b) => d(a.e) - d(b.e)).slice(0, 6); }
-    if (f) return all.filter(({ e }) => (e.tags[f.k] || []).includes(f.v));
-    return q ? all.filter(({ e }) => (e.t + ' ' + e.by + ' ' + e.byName + ' ' + e.tech.join(' ') + ' ' + Object.values(e.tags).flat().join(' ')).toLowerCase().includes(q)) : all; }
+  // Merges cards from the server into this.ed (one entry per edit, updated in place)
+  // and returns their indexes.
+  absorb(cards) {
+    return (cards || []).map(c => {
+      const i = this.byId.get(c.id);
+      if (i != null) { Object.assign(this.ed[i], c); return i; }
+      this.ed.push(c); this.byId.set(c.id, this.ed.length - 1); return this.ed.length - 1;
+    });
+  }
+  // searchEdits() over the sample edits when there's no backend (demo mode, tests).
+  mem() { return this.memo || (this.memo = new MemorySearch(this.props.demo ? demoEdits() : this.ed)); }
+  local() { return !!this.props.demo || !this.props.api || !this.props.api.searchEdits; }
+  browseInfo() { return this.bd || (this.bdMem || (this.bdMem = this.mem().browse())); }
+  // The feed's current query, as the URL and searchEdits() take it.
+  feedQuery() { const f = this.state.facet; return f && f.k === 'color' ? { q: '', facet: null, colours: f.list || [f.v] } : f ? { q: '', facet: { k: f.k, v: f.v }, colours: [] } : { q: this.state.q || '', facet: null, colours: [] }; }
+  queryFor(q, f) { if (f && f.k === 'color') return { colours: (f.list || [f.v]).slice(0, 4) }; if (f) return { facet: { k: f.k, v: f.v } }; return q ? { q } : {}; }
+  // The edits the grid shows, in the server's order.
+  list() { return this.state.res.ids.map(i => ({ e: this.ed[i], i })).filter(o => o.e && (o.e.status === 'published' || o.e.mine)); }
+  // Starts loading a page and returns the `res` to show meanwhile (or, without a
+  // backend, the result itself). `more` appends the next page.
+  runQuery(input, more) {
+    const res = this.state.res;
+    if (more && (!res.next || res.loading || res.more)) return null;
+    const seq = ++this.qSeq; this.qIn = input;
+    const req = { ...input, cursor: more ? res.next : null };
+    const apply = (page) => {
+      const cur = this.state.res, add = this.absorb([...(more ? [] : page.pinned || []), ...page.edits]);
+      return { ids: more ? [...cur.ids, ...add.filter(i => !cur.ids.includes(i))] : [...new Set(add)], next: page.next, loading: false, more: false, error: null };
+    };
+    if (this.local()) return apply(this.mem().search(req));
+    this.props.api.searchEdits(req).then(
+      (page) => { if (seq === this.qSeq) this.setState({ res: apply(page) }); },
+      () => { if (seq === this.qSeq) this.setState({ res: { ...(more ? this.state.res : { ids: [], next: null }), loading: false, more: false, error: more ? 'more' : 'load' } }); });
+    return more ? { ...res, more: true, error: null } : { ids: [], next: null, loading: true, more: false, error: null };
+  }
   search(q, facet) {
-    clearTimeout(this.t1); clearTimeout(this.t2);
+    clearTimeout(this.t1); clearTimeout(this.t2); clearTimeout(this.sgT); this.sgSeq++;
     const recent = q ? [q, ...(this.state.recent || []).filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 2) : (this.state.recent || []);
     this.closePops();
-    this.setState({ q, draft: q, recent, facet: facet || null, browse: false, loading: false, pages: 1, more: false, view: 'grid' });
+    const res = this.runQuery(this.queryFor(q, facet || null), false);
+    this.setState({ q, draft: q, recent, facet: facet || null, browse: false, view: 'grid', sugg: [], res });
     try { window.scrollTo({ top: 0 }); } catch (e) {}
   }
   loadMore() {
-    const s = this.state; if (s.loading || s.more || s.view !== 'grid' || s.pages >= this.maxP(this.list()) || !this.list().length) return;
-    this.setState({ pages: s.pages + 1 });
+    if (this.state.view !== 'grid') return;
+    const res = this.runQuery(this.qIn, true); if (res) this.setState({ res });
+  }
+  retry() {
+    if (this.state.res.error === 'more') { const res = this.runQuery(this.qIn, true); if (res) this.setState({ res }); }
+    else this.setState({ res: this.runQuery(this.qIn, false) });
+  }
+  // Suggestions under the search field while typing (debounced).
+  typed(v) {
+    this.setState({ draft: v });
+    if (!this.state.sOpen || this.state.sOut) this.openSearchPop();
+    clearTimeout(this.sgT); const q = v.trim(), seq = ++this.sgSeq;
+    if (q.length < 2) { if ((this.state.sugg || []).length) this.setState({ sugg: [] }); return; }
+    if (this.local()) { this.setState({ sugg: this.mem().suggest(q) }); return; }
+    this.sgT = setTimeout(() => this.props.api.suggest(q).then((list) => { if (seq === this.sgSeq) this.setState({ sugg: list || [] }); }, () => {}), 160);
+  }
+  // A poster for a suggestion row: the edit itself, or a known edit that matches.
+  suggBg(sg) {
+    if (sg.edit) return sg.edit.bg;
+    const v = sg.value.toLowerCase(), hit = this.ed.find(e => e.status === 'published' && (sg.kind === 'creator' ? e.by.toLowerCase() === v : sg.facet ? (e.tags[sg.facet.k] || []).includes(sg.facet.v) : e.tech.some(t => t.toLowerCase() === v)));
+    return hit ? hit.bg : 'var(--u-sf3)';
+  }
+  pickSugg(sg) {
+    if (sg.kind === 'edit' && sg.edit) { const [i] = this.absorb([sg.edit]); this.closePops(); this.setState({ draft: this.state.q, sugg: [] }); this.open(i); return; }
+    if (sg.facet) { this.search(sg.facet.v, { ...sg.facet, g: GROUP_LABEL[sg.facet.k] }); return; }
+    this.search(sg.value);
   }
   open(i) {
     clearTimeout(this.t3);
@@ -314,13 +385,14 @@ export class UvLogic extends DCLogic {
     const nav = s.fNav || 'trend', fq = (s.fq || '').trim().toLowerCase();
     const mini = (e, k) => ({ key: 'th' + k, bg: e.bg, txt: e.txt ? e.txt.split('\n')[0].slice(0, 5) : '', tf: e.tf || 'inherit', ts: Math.max(10, Math.round((e.ts || 40) * .26)) + 'px', tw: e.tw || 400, ti: e.ti || 'normal', tc: e.tc || '#FFFFFF', y: k ? '10px' : '0px' });
     let n = 0;
-    const groups = BROWSE.filter(([k]) => nav === 'trend' || nav === k).map(([k, label, q, list]) => {
-      const items = list.filter(v => !fq || v.toLowerCase().includes(fq));
-      const cards = items.map((v, j) => { const hits = this.all().filter(({ e }) => e.status === 'published' && (e.tags[k] || []).includes(v)).slice(0, 2);
-        return { key: k + j, label: v, span: j === 2 || j === 5 ? 2 : 1, dl: (.12 + (n++) * .025).toFixed(3) + 's', thumbs: hits.map(({ e }, t) => mini(e, t)), go: () => { this.closeFilter(); this.search(v, { k, v, g: label }); } }; });
+    const bd = this.browseInfo();
+    const groups = bd.groups.filter(g => nav === 'trend' || nav === g.k).map(({ k, label, values }) => {
+      const items = values.filter(x => !fq || x.label.toLowerCase().includes(fq));
+      const cards = items.map(({ label: v, thumbs }, j) =>
+        ({ key: k + j, label: v, span: j === 2 || j === 5 ? 2 : 1, dl: (.12 + (n++) * .025).toFixed(3) + 's', thumbs: thumbs.map((e, t) => mini(e, t)), go: () => { this.closeFilter(); this.search(v, { k, v, g: label }); } }));
       return { key: k, label, cards };
     }).filter(g => g.cards.length);
-    const eds = []; this.all().forEach(({ e }) => { if (e.status === 'published' && !eds.find(x => x.by === e.by)) eds.push(e); });
+    const eds = bd.editors;
     return {
       fShow: !!s.fOpen, fAnim: s.fOut ? 'out' : 'in', fq: s.fq || '', fTrending: nav === 'trend' && !fq, fSections: groups, fEmpty: !groups.length,
       fNav: NAV.map(([k, label, d], j) => ({ key: k, label, d, cur: nav === k ? 'true' : 'false', bg: nav === k ? 'var(--u-sf3)' : 'transparent', dl: (.06 + j * .03).toFixed(2) + 's', pick: () => this.setState({ fNav: k }) })),
@@ -370,7 +442,12 @@ export class UvLogic extends DCLogic {
     const step = now => { const t = Math.min(1, (now - t0) / dur); window.scrollTo(0, from + dist * ease(t)); if (t < 1) this.exR = requestAnimationFrame(step); else stop(); };
     this.exR = requestAnimationFrame(step);
   }
-  openGal() { this.closePops && this.closePops(); this.stopPlay && this.stopPlay(); this.setState({ view: 'galaxy', dock: false }); }
+  openGal() {
+    this.closePops && this.closePops(); this.stopPlay && this.stopPlay(); this.setState({ view: 'galaxy', dock: false });
+    if (this.galLoaded || this.local()) return;
+    this.galLoaded = true;
+    this.props.api.searchEdits({ limit: 120 }).then((p) => { this.absorb(p.edits); if (this.gx) this.gx.dirty = true; this.setState({ galN: this.ed.length }); }, () => { this.galLoaded = false; });
+  }
   galVals(s) {
     const mode = s.galMode || 'grid', flt = s.galFilter || 'all';
     const MODES = [['grid', 'Grid', 'M5 5h4v4H5zM15 5h4v4h-4zM5 15h4v4H5zM15 15h4v4h-4z'], ['focus', 'Close up', 'M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z']];
@@ -672,7 +749,7 @@ export class UvLogic extends DCLogic {
           return api.publishDraft({ draftId, rights: true, credit: (this.state.cCreditName || '').trim() || undefined }).then((r) => {
             if (!r.ok) { this.setState({ cPublishing: false, cErr: PUB_MSG[r.error] || 'Couldn’t publish. Try again.' }); return; }
             const done = (d) => {
-              if (d && !this.ed.some(x => x.publicId === d.publicId)) { this.details[d.publicId] = d; this.ed.push(d); }
+              if (d) { this.details[d.publicId] = d; this.absorb([d]); }
               clearInterval(this.crPollI);
               this.setState({ ...this.blankForm(), cDrafts: (this.state.cDrafts || []).filter(x => x.id !== draftId) });
               this.search('');
@@ -852,13 +929,13 @@ export class UvLogic extends DCLogic {
   renderVals() {
     const s = this.state, base = this.list(), items = [];
     const now = Date.now();
-    if (base.length) for (let p = 0; p < s.pages; p++) { base.slice(p * PER, (p + 1) * PER).forEach(({ e, i }, k) => {
+    base.forEach(({ e, i }, idx) => { const p = Math.floor(idx / PER), k = idx % PER;
       const sv = !!s.saved[i];
       items.push({ key: p + '-' + i, ...this.poster(e), fmt: e.fmt, when: timeTag(e, now), title: e.t, by: e.by, dur: e.dur, secs: Math.round((e.durMs || 0) / 1000) + 's',
         aria: e.t + ', by ' + e.by + ', ' + e.dur, tech: e.tech.map(label => ({ label })), dl: (k % 8 * .05).toFixed(2) + 's',
         streaks: !!e.streak, streak: e.streak || 'transparent', ring: !!e.ring, ringC: e.ring || 'transparent', ui: !!e.ui, grid: !!e.grid,
         saved: sv, saveLabel: sv ? 'Saved' : 'Save', saveBg: sv ? 'var(--u-bg)' : 'var(--u-tx)', saveC: sv ? 'var(--u-tx)' : 'var(--u-bg)', liked: !!(s.liked || {})[i], likeLabel: (s.liked || {})[i] ? 'Liked' : 'Like', likeFill: (s.liked || {})[i] ? '#FFFFFF' : 'none', like: (ev) => { ev.stopPropagation(); if (!this.requireAuth('like')) return; const l = { ...(this.state.liked || {}) }; if (l[i]) delete l[i]; else l[i] = true; this.setState({ liked: l }); },
-        open: (ev) => { ev.preventDefault(); this.open(i); }, save: (ev) => { ev.stopPropagation(); this.toggleSave(i); } }); }); }
+        open: (ev) => { ev.preventDefault(); this.open(i); }, save: (ev) => { ev.stopPropagation(); this.toggleSave(i); } }); });
     // The edit page: a placeholder record keeps the screen renderable with no edits.
     const e = this.ed[s.cur] || { id: '', publicId: '', t: '', by: '@', byName: '', byAvatar: null, tech: [], tags: { cat: [], fmt: [], tq: [], seq: [] }, dur: '0:00', durMs: 0, r: '16 / 9', fmt: 'landscape', bg: 'var(--u-sf2)', colours: [], status: 'published', media: { kind: 'none' }, markers: [] };
     const dsv = !!s.saved[s.cur];
@@ -926,27 +1003,31 @@ export class UvLogic extends DCLogic {
       ptOnTxt: s.ptOff ? 'false' : 'true', togglePt: () => { const off = !this.state.ptOff; this.setState({ ptOff: off }); try { localStorage.setItem('uv-pt', off ? 'off' : 'on'); } catch (e) {} this.persistSettings({ pageTransitions: !off }); }, ptCls: s.pt || '', isGrid: s.view === 'grid', isDetail: s.view === 'detail', isNew: s.view === 'new', isSaved: s.view === 'saved', isGal: s.view === 'galaxy', g: s.view === 'galaxy' ? this.galVals(s) : {}, v: s.view === 'saved' ? this.savedVals(s) : {}, c: s.view === 'new' ? this.createVals(s) : {}, hasToast: !!s.toast, toast: s.toast || '', toastKey: 't' + (s.toastN || 0),
       headA: s.facet ? s.facet.g + ': ' : s.q ? 'Showing results for ' : nm ? 'Fresh for ' : 'Fresh this week', headB: s.facet ? s.facet.v : s.q ? s.q.toLowerCase() : nm,
       suggest: SUGGEST.map(label => ({ label, go: () => this.search(label) })),
-      loading: s.loading, ready: !s.loading, empty: !s.loading && !base.length,
+      loading: s.res.loading, ready: !s.res.loading, empty: !s.res.loading && !s.res.error && !base.length,
+      failed: s.res.error === 'load', moreFailed: s.res.error === 'more', retry: () => this.retry(),
+      emptyText: s.facet && s.facet.k === 'color' ? 'No edits in these colours yet. Try a nearby shade, or fewer colours.' : 'Nothing in this part of the sky yet. Try a technique, like “speed ramp”.',
       items: (() => { const Lq = items.filter(x => x.fmt === 'landscape' || x.fmt === 'square'), Pq = items.filter(x => !(x.fmt === 'landscape' || x.fmt === 'square')), out = [];
         while (Lq.length || Pq.length) { const want = PATTERN[out.length % 9], src = want === 'L' ? (Lq.length ? Lq : Pq) : (Pq.length ? Pq : Lq), it = src.shift(), n = out.length;
           const tg = [it.when];
           out.push({ ...it, ...shape(want), tags: tg.map((label, j) => ({ key: 't' + j, label })) }); }
         return out; })(),
       skel: [0, 1, 2, 3, 4, 5, 6, 7, 8].map(k => ({ key: 'sk' + k, ...shape(PATTERN[k % 9]), dl: (k * .08).toFixed(2) + 's' })),
-      more: s.more, skelMore: [0, 1, 2].map(k => ({ key: 'sm' + k, ...shape(PATTERN[k]), dl: (k * .08).toFixed(2) + 's' })),
-      end: !s.loading && !s.more && base.length > 0 && s.pages >= this.maxP(base),
+      more: s.res.more, skelMore: [0, 1, 2].map(k => ({ key: 'sm' + k, ...shape(PATTERN[k]), dl: (k * .08).toFixed(2) + 's' })),
+      end: !s.res.loading && !s.res.more && !s.res.error && base.length > 0 && !s.res.next,
       sentinel: this.sentinelCb || (this.sentinelCb = (el) => {
         if (this.io) { this.io.disconnect(); this.io = null; }
         if (!el) return;
         try { this.io = new IntersectionObserver((en) => { if (en.some(x => x.isIntersecting)) this.loadMore(); }, { rootMargin: '600px 0px' }); this.io.observe(el); } catch (err) {}
       }),
-      draft: s.draft, hasDraft: !!s.draft, onDraft: (ev) => this.setState({ draft: ev.target.value }),
+      draft: s.draft, hasDraft: !!s.draft, onDraft: (ev) => this.typed(ev.target.value),
       sOn: !!s.sOpen && !s.sOut, sShow: !!s.sOpen, sAnim: s.sOut ? 'out' : 'in',
       openSearch: () => this.openSearchPop(),
       searchKey: (ev) => { if (ev.key === 'Escape') { ev.preventDefault(); this.closePops(); } },
-      hasRecent: (s.recent || []).length > 0,
-      recent: (s.recent || ['speed ramp', 'match cut']).map((label, k) => { const hit = this.ed.find(e => e.status === 'published' && (e.t + ' ' + e.tech.join(' ')).toLowerCase().includes(label.toLowerCase())) || DEMO[k % DEMO.length]; return { key: 'r' + k, label, bg: hit.bg, dl: (.1 + k * .04).toFixed(2) + 's', go: () => this.search(label) }; }),
-      ideas: IDEAS.map(([label, ix], k) => { const e = DEMO[ix]; return { key: label, label, bg: e.bg, txt: e.txt ? e.txt.split('\n')[0].slice(0, 6) : '', tf: e.tf || 'inherit', ts: Math.max(11, Math.round((e.ts || 40) * .32)) + 'px', tw: e.tw || 400, ti: e.ti || 'normal', tc: e.tc || '#FFFFFF', dl: (.18 + k * .04).toFixed(2) + 's', go: () => this.search(label) }; }),
+      hasSugg: (s.draft || '').trim().length >= 2 && (s.sugg || []).length > 0, showIdeas: !((s.draft || '').trim().length >= 2 && (s.sugg || []).length > 0),
+      sugg: (s.sugg || []).map((sg, k) => ({ key: 'sg' + k, label: sg.label, kind: SUGG_KIND[sg.kind] || '', bg: this.suggBg(sg), dl: (.1 + k * .04).toFixed(2) + 's', go: () => this.pickSugg(sg) })),
+      hasRecent: (s.recent || []).length > 0 && !((s.draft || '').trim().length >= 2 && (s.sugg || []).length > 0),
+      recent: (s.recent || ['speed ramp', 'match cut']).map((label, k) => { const hit = this.ed.find(e => e.status === 'published' && (e.t + ' ' + e.tech.join(' ')).toLowerCase().includes(label.toLowerCase())) || (this.props.demo ? DEMO[k % DEMO.length] : { bg: 'var(--u-sf3)' }); return { key: 'r' + k, label, bg: hit.bg, dl: (.1 + k * .04).toFixed(2) + 's', go: () => this.search(label) }; }),
+      ideas: IDEAS.map(([label, ix], k) => { const e = this.props.demo ? DEMO[ix] : (this.ed.find(x => x.status === 'published' && (x.t + ' ' + x.tech.join(' ') + ' ' + Object.values(x.tags).flat().join(' ')).toLowerCase().includes(label.toLowerCase())) || { bg: 'var(--u-sf3)' }); return { key: label, label, bg: e.bg, txt: e.txt ? e.txt.split('\n')[0].slice(0, 6) : '', tf: e.tf || 'inherit', ts: Math.max(11, Math.round((e.ts || 40) * .32)) + 'px', tw: e.tw || 400, ti: e.ti || 'normal', tc: e.tc || '#FFFFFF', dl: (.18 + k * .04).toFixed(2) + 's', go: () => this.search(label) }; }),
       cOn: !!s.cOpen && !s.cOut, cShow: !!s.cOpen, cAnim: s.cOut ? 'out' : 'in', orbCls: s.cOpen && !s.cOut ? 'on' : '',
       toggleColor: () => this.toggleColorPop(), closeColor: () => this.closePops(),
       cTabs: [['grid', 'Grid'], ['spec', 'Spectrum']].map(([k, label]) => { const on = (s.cTab || 'grid') === k; return { key: k, label, on, bg: on ? 'var(--u-tx)' : 'transparent', color: on ? 'var(--u-bg)' : 'var(--u-mu)', pick: () => this.setState({ cTab: k }) }; }),
@@ -964,7 +1045,7 @@ export class UvLogic extends DCLogic {
       openBrowse: () => { if (!this.state.browse && !this.state.draft) this.setState({ browse: true }); },
       closeBrowse: () => this.setState({ browse: false }),
       browseKey: (ev) => { if (ev.key === 'Escape' && this.state.browse) { ev.preventDefault(); this.setState({ browse: false }); } },
-      tabs: BROWSE.map(([k, label]) => { const open = !!s.browse && s.btab === k, val = s.facet && s.facet.k === k ? s.facet.v : '', act = open || !!val;
+      tabs: this.browseInfo().groups.map(({ k, label }) => { const open = !!s.browse && s.btab === k, val = s.facet && s.facet.k === k ? s.facet.v : '', act = open || !!val;
         return { key: k, open, hasVal: !!val, text: val ? label + ': ' + val : label, padR: val ? '8px' : '16px', rot: open ? '180deg' : '0deg',
           bg: act ? 'var(--u-tx)' : 'transparent', color: act ? 'var(--u-bg)' : 'var(--u-tx)', border: act ? 'var(--u-tx)' : 'rgba(var(--u-ink),.16)', clearLabel: 'Clear ' + label,
           toggle: () => this.setState(open ? { browse: false } : { browse: true, btab: k }), clear: () => this.search('') }; }),
@@ -974,7 +1055,7 @@ export class UvLogic extends DCLogic {
       heroFaces: [0, 6, 10].map(k => ({ key: 'hf' + k, bg: DEMO[k].bg })),
       toggleFilter: () => { clearTimeout(this.fT); this.closePops(); this.setState({ fOpen: true, fOut: false, fNav: 'trend', fq: '', browse: false }); },
       ...this.filterVals(s),
-      browse: BROWSE.map(([k, label, q, list]) => { const dim = s.btab && s.btab !== k;
+      browse: this.browseInfo().groups.map(({ k, label, q, values }) => { const dim = s.btab && s.btab !== k, list = values.map(x => x.label);
         return { key: k, label, q, op: dim ? .7 : 1, labelC: s.btab === k ? 'var(--u-tx)' : 'var(--u-tx2)',
           items: list.slice(0, 3).map(v => ({ key: v, label: v, color: s.facet && s.facet.v === v ? 'var(--u-ac)' : 'var(--u-tx)', go: () => this.search(v, { k, v, g: label }) })) }; }),
       submit: (ev) => { ev.preventDefault(); this.search(this.state.draft.trim()); },
